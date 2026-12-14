@@ -37,10 +37,12 @@ import { DUMMY_CATEGORIES } from '../data/dummyData';
 import api from '../api/client';
 import Footer from '../components/Footer.tsx';
 import { getMainLayoutStyles } from './layoutScrollStyles';
+import { isNativeApp } from '../utils/platform.ts';
 
 export default function StorefrontLayout() {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
+  const nativeApp = isNativeApp();
   const navigate = useNavigate();
   const location = useLocation();
   const queryClient = useQueryClient();
@@ -889,6 +891,44 @@ export default function StorefrontLayout() {
         </List>
 
         <Box sx={{ mt: 'auto', p: 2, borderTop: `1px solid ${isLight ? '#E5E7EB' : '#1E293B'}`, display: 'flex', flexDirection: 'column', gap: 1 }}>
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.25, pb: 1, borderBottom: `1px dashed ${isLight ? '#E5E7EB' : '#1E293B'}` }}>
+            <Typography
+              component={RouterLink}
+              to="/privacy-policy"
+              onClick={() => setDrawerOpen(false)}
+              variant="caption"
+              sx={{ color: isLight ? '#64748B' : '#94A3B8', textDecoration: 'none', fontWeight: 600, '&:hover': { color: '#FF7900' } }}
+            >
+              Privacy Policy
+            </Typography>
+            <Typography
+              component={RouterLink}
+              to="/terms-and-conditions"
+              onClick={() => setDrawerOpen(false)}
+              variant="caption"
+              sx={{ color: isLight ? '#64748B' : '#94A3B8', textDecoration: 'none', fontWeight: 600, '&:hover': { color: '#FF7900' } }}
+            >
+              Terms
+            </Typography>
+            <Typography
+              component={RouterLink}
+              to="/data-deletion-requests"
+              onClick={() => setDrawerOpen(false)}
+              variant="caption"
+              sx={{ color: isLight ? '#64748B' : '#94A3B8', textDecoration: 'none', fontWeight: 600, '&:hover': { color: '#FF7900' } }}
+            >
+              Data Deletion
+            </Typography>
+            <Typography
+              component={RouterLink}
+              to="/contact"
+              onClick={() => setDrawerOpen(false)}
+              variant="caption"
+              sx={{ color: isLight ? '#64748B' : '#94A3B8', textDecoration: 'none', fontWeight: 600, '&:hover': { color: '#FF7900' } }}
+            >
+              Contact Us
+            </Typography>
+          </Box>
           <Button
             component={RouterLink}
             to="/delivery"
@@ -1185,12 +1225,12 @@ export default function StorefrontLayout() {
         <Box sx={layoutStyles.outletWrapper}>
           <Outlet />
         </Box>
-        {/* Global Footer inside scrollable main container for mobile non-split pages */}
-        {isMobile && !layoutStyles.isSplitMobile && <Footer />}
+        {/* Global Footer inside scrollable main container for mobile non-split pages (web browser only) */}
+        {isMobile && !layoutStyles.isSplitMobile && !nativeApp && <Footer />}
       </Box>
 
-      {/* Global Footer on Desktop */}
-      {!isMobile && <Footer />}
+      {/* Global Footer on Desktop (web browser only) */}
+      {!isMobile && !nativeApp && <Footer />}
 
       {/* ---- Mobile Native Bottom App Bar (Android / iOS feel) ---- */}
       {isMobile && (

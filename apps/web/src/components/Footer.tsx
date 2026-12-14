@@ -1,10 +1,13 @@
-import { Box, Container, Grid, Typography, Link, Divider, useTheme } from '@mui/material';
+import { Box, Container, Grid, Typography, Link, Divider, Button, useTheme } from '@mui/material';
 import { Link as RouterLink } from 'react-router';
 import {
   LocationOnOutlined as LocationIcon,
   PhoneOutlined as PhoneIcon,
   EmailOutlined as EmailIcon,
+  Android as AndroidIcon,
+  DownloadRounded as DownloadIcon,
 } from '@mui/icons-material';
+import { STOREFRONT_APK_URL } from '../utils/platform';
 
 export default function Footer() {
   const theme = useTheme();
@@ -55,9 +58,34 @@ export default function Footer() {
             <Typography variant="body2" sx={{ color: '#94A3B8', lineHeight: 1.7, maxWidth: 320, mb: 2 }}>
               Your premium destination for curated electronics, fashion, home essentials, and lifestyle accessories. Direct warehouse inventory with express delivery across India.
             </Typography>
-            <Typography variant="caption" sx={{ color: '#64748B', display: 'block', lineHeight: 1.5 }}>
+            <Typography variant="caption" sx={{ color: '#64748B', display: 'block', lineHeight: 1.5, mb: 2 }}>
               100% Secure Payments via Razorpay & Cashfree. GST compliant invoices generated automatically on order confirmation.
             </Typography>
+            <Button
+              component="a"
+              href={STOREFRONT_APK_URL}
+              download="Eshopy.apk"
+              variant="outlined"
+              size="small"
+              startIcon={<AndroidIcon sx={{ color: '#FF7900' }} />}
+              endIcon={<DownloadIcon fontSize="small" />}
+              sx={{
+                borderColor: 'rgba(255, 121, 0, 0.5)',
+                color: '#FFFFFF',
+                bgcolor: 'rgba(255, 121, 0, 0.1)',
+                textTransform: 'none',
+                fontWeight: 700,
+                borderRadius: '10px',
+                px: 1.75,
+                py: 0.75,
+                '&:hover': {
+                  borderColor: '#FF7900',
+                  bgcolor: 'rgba(255, 121, 0, 0.2)',
+                },
+              }}
+            >
+              Download E-Shopy App (APK)
+            </Button>
           </Grid>
 
           {/* 2. Shop Categories */}

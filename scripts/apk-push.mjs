@@ -20,10 +20,18 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
-const DELIVERY_DIR = path.join(REPO_ROOT, 'apps', 'delivery');
-const ANDROID_DIR = path.join(DELIVERY_DIR, 'android');
-const RELEASE_DIR = path.join(ANDROID_DIR, 'app', 'build', 'outputs', 'apk', 'release');
-const DEFAULT_R2_TARGET = 'android-releases/E-Shopy-Rider.apk';
+const APP_CONFIGS = {
+  delivery: {
+    label: 'E-Shopy Rider',
+    appDir: path.join(REPO_ROOT, 'apps', 'delivery'),
+    defaultTarget: 'android-releases/E-Shopy-Rider.apk',
+  },
+  web: {
+    label: 'E-Shopy',
+    appDir: path.join(REPO_ROOT, 'apps', 'web'),
+    defaultTarget: 'android-releases/Eshopy.apk',
+  },
+};
 const APK_MIME_TYPE = 'application/vnd.android.package-archive';
 
 /**
@@ -32,10 +40,11 @@ const APK_MIME_TYPE = 'application/vnd.android.package-archive';
  */
 function parseArgs(argv) {
   const options = {
+    app: 'delivery',
     dryRun: false,
     skipBuild: false,
     useLocal: false,
-    target: DEFAULT_R2_TARGET,
+    target: '',
   };
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -48,6 +57,19 @@ function parseArgs(argv) {
       options.useLocal = true;
     } else if (arg === '--remote') {
       options.useLocal = false;
+    } else if (arg === '--app') {
+      const value = argv[i + 1];
+      if (!value || !(value in APP_CONFIGS)) {
+        throw new Error(`Invalid --app value "${value ?? ''}" (expected: delivery | web)`);
+      }
+      options.app = value;
+      i += 1;
+    } else if (arg.startsWith('--app=')) {
+      const value = arg.slice('--app='.length);
+      if (!(value in APP_CONFIGS)) {
+        throw new Error(`Invalid --app value "${value}" (expected: delivery | web)`);
+      }
+      options.app = value;
     } else if (arg === '--target') {
       const value = argv[i + 1];
       if (!value || value.startsWith('-')) {
@@ -69,6 +91,9 @@ function parseArgs(argv) {
     }
   }
 
+  if (!options.target) {
+    options.target = APP_CONFIGS[options.app].defaultTarget;
+  }
   return options;
 }
 
@@ -76,11 +101,12 @@ function printUsage() {
   console.log(`Usage: npm run apk-push [-- options]
 
 Options:
-  --dry-run            Show resolved paths and commands without building or uploading
-  --skip-build         Skip Vite build, Capacitor sync, and Gradle build; upload existing APK
-  --local              Upload to Wrangler local R2 simulator instead of remote Cloudflare R2
-  --target <bucket/key>  R2 destination path (default: ${DEFAULT_R2_TARGET})
-  -h, --help           Show this help message`);
+  --app <delivery|web>   Target app to build & upload (default: delivery)
+  --dry-run              Show resolved paths and commands without building or uploading
+  --skip-build           Skip Vite build, Capacitor sync, and Gradle build; upload existing APK
+  --local                Upload to Wrangler local R2 simulator instead of remote Cloudflare R2
+  --target <bucket/key>  R2 destination path (default depends on --app)
+  -h, --help             Show this help message`);
 }
 
 /**
@@ -187,14 +213,14 @@ function resolveJavaHome() {
   return process.env.JAVA_HOME || '';
 }
 
-function resolveAndroidHome() {
+function resolveAndroidHome(androidDir) {
   for (const candidate of [process.env.ANDROID_HOME, process.env.ANDROID_SDK_ROOT]) {
     if (directoryExists(candidate)) {
       return candidate;
     }
   }
 
-  const localPropsPath = path.join(ANDROID_DIR, 'local.properties');
+  const localPropsPath = path.join(androidDir, 'local.properties');
   if (fileAccessible(localPropsPath)) {
     const content = fs.readFileSync(localPropsPath, 'utf8');
     const match = content.match(/^sdk\.dir=(.+)$/m);
@@ -252,8 +278,8 @@ function resolveLatestBuildTools(androidHome) {
   return null;
 }
 
-function parseGradleVersion() {
-  const gradlePath = path.join(ANDROID_DIR, 'app', 'build.gradle');
+function parseGradleVersion(androidDir) {
+  const gradlePath = path.join(androidDir, 'app', 'build.gradle');
   if (!fileAccessible(gradlePath)) return null;
   const text = fs.readFileSync(gradlePath, 'utf8');
   const versionName = text.match(/versionName\s+"([^"]+)"/)?.[1];
@@ -274,7 +300,7 @@ function resolveWrangler() {
   return { command: 'npx', baseArgs: ['--yes', 'wrangler'] };
 }
 
-function cleanStaleReleaseApks(dryRun) {
+function cleanStaleReleaseApks(releaseDir, dryRun) {
   const staleFiles = [
     'app-release.apk',
     'app-release-aligned.apk',
@@ -283,14 +309,14 @@ function cleanStaleReleaseApks(dryRun) {
   ];
   if (dryRun) return;
   for (const name of staleFiles) {
-    const filePath = path.join(RELEASE_DIR, name);
+    const filePath = path.join(releaseDir, name);
     if (fs.existsSync(filePath)) {
       fs.rmSync(filePath, { force: true });
     }
   }
 }
 
-function signUnsignedApk(unsignedApk, finalApk, androidHome, dryRun) {
+function signUnsignedApk(unsignedApk, finalApk, releaseDir, androidDir, androidHome, dryRun) {
   const buildTools = resolveLatestBuildTools(androidHome);
   if (!buildTools) {
     throw new Error(
@@ -298,11 +324,11 @@ function signUnsignedApk(unsignedApk, finalApk, androidHome, dryRun) {
     );
   }
 
-  const alignedApk = path.join(RELEASE_DIR, 'app-release-aligned.apk');
+  const alignedApk = path.join(releaseDir, 'app-release-aligned.apk');
   const debugKeystore = path.join(os.homedir(), '.android', 'debug.keystore');
   if (!dryRun && !fileAccessible(debugKeystore)) {
     throw new Error(
-      `Signing keystore not found or unreadable at ${debugKeystore}. Configure apps/delivery/android/keystore.properties or create the debug keystore.`
+      `Signing keystore not found or unreadable at ${debugKeystore}. Configure ${path.join(androidDir, 'keystore.properties')} or create the debug keystore.`
     );
   }
 
@@ -334,20 +360,23 @@ function signUnsignedApk(unsignedApk, finalApk, androidHome, dryRun) {
   );
 }
 
-function buildAndSyncApk(dryRun) {
+function buildAndSyncApk(appCfg, dryRun) {
+  const appDir = appCfg.appDir;
+  const androidDir = path.join(appDir, 'android');
+  const releaseDir = path.join(androidDir, 'app', 'build', 'outputs', 'apk', 'release');
   const buildEnv = {
     ...process.env,
     NODE_OPTIONS: ensureMaxOldSpaceSize(process.env.NODE_OPTIONS),
   };
 
-  runStep('Step 1/5: Vite Web Build (apps/delivery)', 'pnpm', ['run', 'build'], {
-    cwd: DELIVERY_DIR,
+  runStep(`Step 1/5: Vite Web Build (${path.relative(REPO_ROOT, appDir)})`, 'pnpm', ['run', 'build'], {
+    cwd: appDir,
     env: buildEnv,
     dryRun,
   });
 
   const capBin = path.join(
-    DELIVERY_DIR,
+    appDir,
     'node_modules',
     '.bin',
     process.platform === 'win32' ? 'cap.cmd' : 'cap'
@@ -356,15 +385,15 @@ function buildAndSyncApk(dryRun) {
   const capArgs = fs.existsSync(capBin) ? ['sync', 'android'] : ['cap', 'sync', 'android'];
 
   runStep('Step 2/5: Capacitor Sync (android)', capCommand, capArgs, {
-    cwd: DELIVERY_DIR,
+    cwd: appDir,
     env: buildEnv,
     dryRun,
   });
 
   const javaHome = resolveJavaHome();
-  const androidHome = resolveAndroidHome();
+  const androidHome = resolveAndroidHome(androidDir);
   if (!androidHome) {
-    throw new Error('Could not locate Android SDK. Set ANDROID_HOME or configure apps/delivery/android/local.properties.');
+    throw new Error(`Could not locate Android SDK. Set ANDROID_HOME or configure ${path.join(androidDir, 'local.properties')}.`);
   }
 
   const gradleEnv = {
@@ -374,28 +403,28 @@ function buildAndSyncApk(dryRun) {
     ANDROID_SDK_ROOT: androidHome,
   };
   const gradlew = path.join(
-    ANDROID_DIR,
+    androidDir,
     process.platform === 'win32' ? 'gradlew.bat' : 'gradlew'
   );
 
-  cleanStaleReleaseApks(dryRun);
+  cleanStaleReleaseApks(releaseDir, dryRun);
 
   runStep('Step 3/5: Gradle assembleRelease', gradlew, ['assembleRelease'], {
-    cwd: ANDROID_DIR,
+    cwd: androidDir,
     env: gradleEnv,
     dryRun,
   });
 
-  const finalApk = path.join(RELEASE_DIR, 'app-release.apk');
-  const signedApk = path.join(RELEASE_DIR, 'app-release-signed.apk');
-  const unsignedApk = path.join(RELEASE_DIR, 'app-release-unsigned.apk');
-  const hasKeystoreProps = fs.existsSync(path.join(ANDROID_DIR, 'keystore.properties'));
+  const finalApk = path.join(releaseDir, 'app-release.apk');
+  const signedApk = path.join(releaseDir, 'app-release-signed.apk');
+  const unsignedApk = path.join(releaseDir, 'app-release-unsigned.apk');
+  const hasKeystoreProps = fs.existsSync(path.join(androidDir, 'keystore.properties'));
 
   if (dryRun) {
     if (hasKeystoreProps) {
       console.log(`\n=== Step 4/5: Signing ===\n> Gradle signingConfig active (keystore.properties) -> ${finalApk}`);
     } else {
-      signUnsignedApk(unsignedApk, finalApk, androidHome, true);
+      signUnsignedApk(unsignedApk, finalApk, releaseDir, androidDir, androidHome, true);
     }
     return finalApk;
   }
@@ -410,37 +439,40 @@ function buildAndSyncApk(dryRun) {
   if (fs.existsSync(unsignedApk)) {
     if (hasKeystoreProps) {
       throw new Error(
-        `apps/delivery/android/keystore.properties exists, but Gradle produced an unsigned APK (${unsignedApk}). Check signingConfig in build.gradle.`
+        `${path.join(androidDir, 'keystore.properties')} exists, but Gradle produced an unsigned APK (${unsignedApk}). Check signingConfig in build.gradle.`
       );
     }
     console.log('\n=== Step 4/5: Zipalign & Sign Release APK ===');
-    signUnsignedApk(unsignedApk, finalApk, androidHome, false);
+    signUnsignedApk(unsignedApk, finalApk, releaseDir, androidDir, androidHome, false);
     if (!fs.existsSync(finalApk)) {
       throw new Error(`Expected signed APK at ${finalApk}, but it was not created.`);
     }
     return finalApk;
   }
 
-  throw new Error(`No release APK found in ${RELEASE_DIR} after Gradle assembleRelease.`);
+  throw new Error(`No release APK found in ${releaseDir} after Gradle assembleRelease.`);
 }
 
 function main() {
   const options = parseArgs(process.argv.slice(2));
-  const versionInfo = parseGradleVersion();
+  const appCfg = APP_CONFIGS[options.app];
+  const androidDir = path.join(appCfg.appDir, 'android');
+  const releaseDir = path.join(androidDir, 'app', 'build', 'outputs', 'apk', 'release');
+  const versionInfo = parseGradleVersion(androidDir);
   const versionLabel = versionInfo
     ? `v${versionInfo.versionName} (versionCode ${versionInfo.versionCode})`
     : 'unknown version';
 
-  console.log(`E-Shopy Rider APK Push — ${versionLabel}`);
+  console.log(`${appCfg.label} APK Push — ${versionLabel}`);
 
-  let apkPath = path.join(RELEASE_DIR, 'app-release.apk');
+  let apkPath = path.join(releaseDir, 'app-release.apk');
   if (options.skipBuild) {
     if (!options.dryRun && !fs.existsSync(apkPath)) {
       throw new Error(`--skip-build passed, but ${apkPath} does not exist.`);
     }
     console.log(`Skipping build/sync; using existing APK: ${apkPath}`);
   } else {
-    apkPath = buildAndSyncApk(options.dryRun);
+    apkPath = buildAndSyncApk(appCfg, options.dryRun);
   }
 
   if (!options.dryRun) {

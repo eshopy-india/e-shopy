@@ -19,6 +19,7 @@
     "deploy:seller": "pnpm --filter seller run deploy",
     "deploy:delivery": "pnpm --filter delivery run deploy",
     "apk-push": "node scripts/apk-push.mjs",
+    "apk-push:web": "node scripts/apk-push.mjs --app web",
     "deploy:admin": "pnpm --filter admin run deploy",
     "vercel-build": "turbo build",
     "postinstall": "turbo build --filter=\"./packages/*\" --filter=\"./services/*\"",

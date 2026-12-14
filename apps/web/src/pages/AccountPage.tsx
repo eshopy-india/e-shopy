@@ -2237,6 +2237,55 @@ export default function AccountPage() {
           )}
         </Paper>
 
+        {/* ================= LEGAL, PRIVACY & SUPPORT LINKS ================= */}
+        <Paper
+          elevation={0}
+          sx={{
+            mt: 3,
+            p: { xs: 2.5, sm: 3 },
+            borderRadius: '16px',
+            border: '1px solid',
+            borderColor: theme.palette.mode === 'light' ? '#E2E8F0' : 'rgba(255,255,255,0.08)',
+            bgcolor: theme.palette.mode === 'light' ? '#FFFFFF' : 'rgba(15, 23, 42, 0.6)',
+          }}
+        >
+          <Typography variant="subtitle1" fontWeight={800} sx={{ mb: 1.5 }}>
+            Legal, Privacy & Support
+          </Typography>
+          <Grid container spacing={1.25}>
+            {[
+              { label: 'Privacy Policy', to: '/privacy-policy' },
+              { label: 'Terms & Conditions', to: '/terms-and-conditions' },
+              { label: 'User Data Deletion', to: '/data-deletion-requests' },
+              { label: 'Contact & Help', to: '/contact' },
+            ].map((item) => (
+              <Grid item xs={6} sm={3} key={item.to}>
+                <Button
+                  component={RouterLink}
+                  to={item.to}
+                  fullWidth
+                  variant="outlined"
+                  size="small"
+                  endIcon={<ArrowForwardIcon sx={{ fontSize: 15 }} />}
+                  sx={{
+                    justifyContent: 'space-between',
+                    textTransform: 'none',
+                    fontWeight: 600,
+                    borderRadius: '10px',
+                    py: 1,
+                    px: 1.5,
+                    borderColor: theme.palette.mode === 'light' ? '#E2E8F0' : 'rgba(255,255,255,0.12)',
+                    color: 'text.primary',
+                    '&:hover': { borderColor: '#FF7900', color: '#FF7900' },
+                  }}
+                >
+                  {item.label}
+                </Button>
+              </Grid>
+            ))}
+          </Grid>
+        </Paper>
+
         {/* ================= EMAIL VERIFICATION OTP MODAL (MINIMALIST) ================= */}
         <Dialog
           open={isEmailOtpDialogOpen}

@@ -11,7 +11,11 @@
     "lint": "eslint src/",
     "format": "prettier --write src/",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "cap:sync": "pnpm build && npx cap sync android",
+    "cap:open:android": "npx cap open android",
+    "cap:build:android": "pnpm build && npx cap sync android",
+    "apk-push": "node ../../scripts/apk-push.mjs --app web"
   },
   "dependencies": {
     "@cashfreepayments/cashfree-js": "^1.0.7",
@@ -40,6 +44,8 @@
     "zustand": "^5.0.0"
   },
   "devDependencies": {
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/cli": "^8.6.3",
     "@ornate/tsconfig": "workspace:*",
     "@testing-library/react": "^16.0.1",
     "@testing-library/user-event": "^14.5.2",

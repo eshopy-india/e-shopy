@@ -1,5 +1,6 @@
 import React, { Suspense, useEffect } from 'react';
-import { Routes, Route } from 'react-router';
+import { Routes, Route, useLocation, useNavigate } from 'react-router';
+import { App as CapApp } from '@capacitor/app';
 import { CircularProgress, Box } from '@mui/material';
 import StorefrontLayout from './layouts/StorefrontLayout.tsx';
 import ErrorBoundary from './components/ErrorBoundary.tsx';
@@ -8,6 +9,7 @@ import GuestRoute from './components/GuestRoute.tsx';
 import ProtectedRoute from './components/ProtectedRoute.tsx';
 import { useAppReleaseStore } from './store/appRelease.store.ts';
 import { lazyWithRetry } from './utils/lazyWithRetry.ts';
+import { isNativeApp } from './utils/platform.ts';
 
 // Lazy-loaded pages for code splitting
 const HomePage = lazyWithRetry(() => import('./pages/HomePage.tsx'));
@@ -42,10 +44,32 @@ function PageLoader() {
 
 export default function App() {
   const fetchReleaseOnce = useAppReleaseStore((s) => s.fetchReleaseOnce);
+  const navigate = useNavigate();
+  const location = useLocation();
 
   useEffect(() => {
     void fetchReleaseOnce();
   }, [fetchReleaseOnce]);
+
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    let active = true;
+    const listenerPromise = CapApp.addListener('backButton', ({ canGoBack }) => {
+      if (!active) return;
+      if (canGoBack && location.pathname !== '/') {
+        navigate(-1);
+      } else if (location.pathname !== '/') {
+        navigate('/', { replace: true });
+      } else {
+        void CapApp.exitApp();
+      }
+    });
+
+    return () => {
+      active = false;
+      void listenerPromise.then((handle) => handle.remove());
+    };
+  }, [location.pathname, navigate]);
 
   return (
     <ErrorBoundary>
