@@ -521,6 +521,7 @@ export default function StorefrontLayout() {
               bgcolor: isLight ? '#FFFFFF' : '#0F172A',
               color: isLight ? '#172B30' : '#FFFFFF',
               borderBottom: `1px solid ${isLight ? '#E5E7EB' : 'rgba(255, 255, 255, 0.08)'}`,
+              pt: nativeApp ? '6px' : 0,
             }}
           >
             <Toolbar sx={{ px: 2, minHeight: 56, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -1210,7 +1211,7 @@ export default function StorefrontLayout() {
             bgcolor: isLight ? 'rgba(255, 255, 255, 0.98)' : 'rgba(15, 23, 42, 0.98)',
             backdropFilter: 'blur(20px)',
             borderTop: `1px solid ${isLight ? '#E5E7EB' : 'rgba(255, 255, 255, 0.08)'}`,
-            paddingBottom: nativeApp ? 0 : 'env(safe-area-inset-bottom, 0px)',
+            paddingBottom: nativeApp ? '4px' : 'env(safe-area-inset-bottom, 0px)',
           }}
         >
           <BottomNavigation
