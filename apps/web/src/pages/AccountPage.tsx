@@ -2242,6 +2242,7 @@ export default function AccountPage() {
           elevation={0}
           sx={{
             mt: 3,
+            mb: { xs: 10, md: 2 },
             p: { xs: 2.5, sm: 3 },
             borderRadius: '16px',
             border: '1px solid',
@@ -2259,7 +2260,7 @@ export default function AccountPage() {
               { label: 'User Data Deletion', to: '/data-deletion-requests' },
               { label: 'Contact & Help', to: '/contact' },
             ].map((item) => (
-              <Grid item xs={6} sm={3} key={item.to}>
+              <Grid item xs={12} sm={6} md={3} key={item.to}>
                 <Button
                   component={RouterLink}
                   to={item.to}
