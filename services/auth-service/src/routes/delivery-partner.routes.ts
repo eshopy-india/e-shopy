@@ -50,7 +50,7 @@ router.get('/delivery/app-release', getDeliveryAppRelease);
 router.get('/delivery/app-download', downloadDeliveryAppApk);
 
 // Authenticated delivery partner endpoints
-router.post('/delivery/logout', attachUser, requireAuth, logoutDeliveryPartner);
+router.post('/delivery/logout', attachUser, logoutDeliveryPartner);
 router.get('/delivery/me', attachUser, requireAuth, getDeliveryPartnerMe);
 router.patch('/delivery/me', attachUser, requireAuth, updateDeliveryPartnerMe);
 router.post(

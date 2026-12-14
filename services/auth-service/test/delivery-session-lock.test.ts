@@ -20,9 +20,11 @@ vi.mock('../src/models/delivery-partner.model.js', async (importOriginal) => {
 import {
   loginDeliveryPartner,
   logoutDeliveryPartner,
+  refreshDeliveryPartner,
   getDeliveryPartnerMe,
   adminResetDeliveryPartnerSession,
 } from '../src/controllers/delivery-partner.controller.js';
+import { signRefreshToken } from '../src/utils/jwt.js';
 
 function createMockRes() {
   const json = vi.fn();
@@ -106,14 +108,82 @@ describe('Delivery Partner Single-Device Session & Sign-Out Lock', () => {
     await loginDeliveryPartner(req2, res2.res);
 
     expect(res2.status).toHaveBeenCalledWith(409);
-    expect(res2.json).toHaveBeenCalledWith(
-      expect.objectContaining({
-        success: false,
-        error: expect.objectContaining({
-          code: 'ACCOUNT_ACTIVE_ON_OTHER_DEVICE',
-        }),
-      }),
-    );
+    const conflictPayload = res2.json.mock.calls[0]?.[0] as {
+      success: boolean;
+      error: { code: string; message: string };
+    };
+    expect(conflictPayload.success).toBe(false);
+    expect(conflictPayload.error.code).toBe('ACCOUNT_ACTIVE_ON_OTHER_DEVICE');
+    expect(conflictPayload.error.message).not.toMatch(/Pixel 7|Galaxy|Android|Web Browser/i);
+    expect(conflictPayload.error.message).toMatch(/logged in on another device/i);
+    expect(conflictPayload.error.message).toMatch(/sign out there to log in here/i);
+  });
+
+  it('releases lock via refreshToken when access token is expired and allows login on another phone', async () => {
+    const partnerDoc: Record<string, unknown> = {
+      _id: 'p1',
+      partnerId: 'DLV00001',
+      name: 'Test Rider',
+      email: 'testrider@gmail.com',
+      passwordHash,
+      status: 'active',
+      isActive: true,
+      availabilityStatus: 'offline',
+      activeSessionId: 'sess-1',
+      activeDeviceId: 'phone-1-uuid',
+      activeDeviceLabel: 'Android (Pixel 7)',
+      activeSessionPlatform: 'native',
+      save: mockPartnerSave,
+      toJSON: function () {
+        return {
+          id: this._id,
+          partnerId: this.partnerId,
+          hasActiveSession: Boolean(this.activeSessionId),
+        };
+      },
+    };
+    mockFindPartnerById.mockResolvedValue(partnerDoc);
+    mockFindPartnerOne.mockResolvedValue(partnerDoc);
+
+    const refreshToken = signRefreshToken({ userId: 'p1', sessionId: 'sess-1' });
+    const logoutReq = {
+      headers: {},
+      cookies: {},
+      body: { refreshToken },
+    } as unknown as Request;
+    const logoutRes = createMockRes();
+    await logoutDeliveryPartner(logoutReq, logoutRes.res);
+
+    expect(logoutRes.json).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
+    expect(partnerDoc.activeSessionId).toBeUndefined();
+    expect(partnerDoc.activeDeviceId).toBeUndefined();
+
+    // Refresh token from signed-out session is rejected
+    const refreshReq = {
+      headers: {},
+      cookies: {},
+      body: { refreshToken },
+    } as unknown as Request;
+    const refreshRes = createMockRes();
+    await refreshDeliveryPartner(refreshReq, refreshRes.res);
+    expect(refreshRes.status).toHaveBeenCalledWith(401);
+
+    // Another device can now log in cleanly
+    const loginReq2 = {
+      headers: {},
+      body: {
+        identifier: 'testrider@gmail.com',
+        password: 'pass1234',
+        deviceId: 'phone-2-uuid',
+        deviceLabel: 'Android (OnePlus 12)',
+        clientPlatform: 'native',
+      },
+    } as unknown as Request;
+    const loginRes2 = createMockRes();
+    await loginDeliveryPartner(loginReq2, loginRes2.res);
+
+    expect(loginRes2.json).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
+    expect(partnerDoc.activeDeviceId).toBe('phone-2-uuid');
   });
 
   it('blocks sign out while on_delivery or online, and releases lock once offline', async () => {

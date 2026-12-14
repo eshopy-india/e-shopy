@@ -347,12 +347,14 @@ export async function loginDeliveryPartner(req: Request, res: Response): Promise
         partner.availabilityStatus === 'offline';
 
       if (!sameDevice && !isOfflineWebUpgradeToApp) {
-        const activeLabel = partner.activeDeviceLabel || 'another device';
-        let conflictMessage = `This rider account is already signed in on ${activeLabel}. Only one phone can use an account at a time — sign out there first or contact Admin to reset device lock.`;
+        let conflictMessage =
+          'Logged in on another device. Sign out there to log in here.';
         if (partner.availabilityStatus === 'on_delivery') {
-          conflictMessage = `This rider account currently has an ongoing delivery on ${activeLabel}. Complete the active delivery and sign out there before signing in here.`;
+          conflictMessage =
+            'Logged in on another device with an ongoing delivery. Complete the delivery and sign out there to log in here.';
         } else if (partner.availabilityStatus === 'online') {
-          conflictMessage = `This rider account is currently Online on ${activeLabel}. Switch Offline and sign out from that device first.`;
+          conflictMessage =
+            'Logged in on another device and currently Online. Switch Offline and sign out there to log in here.';
         }
         res.status(409).json({
           success: false,
@@ -432,8 +434,9 @@ export async function refreshDeliveryPartner(req: Request, res: Response): Promi
     }
 
     if (
-      partner.activeSessionId &&
-      (!payload.sessionId || payload.sessionId !== partner.activeSessionId)
+      (partner.activeSessionId &&
+        (!payload.sessionId || payload.sessionId !== partner.activeSessionId)) ||
+      (!partner.activeSessionId && Boolean(payload.sessionId))
     ) {
       clearRefreshCookie(res, 'deliveryRefreshToken', req);
       res.status(401).json({
@@ -499,22 +502,61 @@ export async function getDeliveryPartnerMe(req: Request, res: Response): Promise
  */
 export async function logoutDeliveryPartner(req: Request, res: Response): Promise<void> {
   try {
-    if (req.user?.role !== 'delivery_partner') {
-      res.status(403).json({
+    let targetUserId: string | undefined;
+    let callerSessionId: string | undefined;
+
+    if (req.user) {
+      if (req.user.role !== 'delivery_partner') {
+        res.status(403).json({
+          success: false,
+          error: { code: 'FORBIDDEN', message: 'Delivery partner access required.' },
+        });
+        return;
+      }
+      targetUserId = req.user.userId;
+      callerSessionId = req.user.sessionId;
+    } else {
+      const refreshToken = extractRefreshToken(req, ['deliveryRefreshToken', 'refreshToken']);
+      if (refreshToken) {
+        try {
+          const payload = verifyRefreshToken(refreshToken);
+          targetUserId = payload.userId;
+          callerSessionId = payload.sessionId;
+        } catch {
+          // Invalid or expired refresh token
+        }
+      }
+    }
+
+    if (!targetUserId) {
+      res.status(401).json({
         success: false,
-        error: { code: 'FORBIDDEN', message: 'Delivery partner access required.' },
+        error: { code: 'UNAUTHORIZED', message: 'Authentication required.' },
       });
       return;
     }
 
-    const partner = await DeliveryPartner.findById(req.user.userId);
+    const partner = await DeliveryPartner.findById(targetUserId);
     if (!partner) {
       clearRefreshCookie(res, 'deliveryRefreshToken', req);
       res.json({ success: true, message: 'Signed out.' });
       return;
     }
 
-    if (!assertValidPartnerSession(partner, req, res)) return;
+    if (
+      partner.activeSessionId &&
+      (!callerSessionId || partner.activeSessionId !== callerSessionId)
+    ) {
+      clearRefreshCookie(res, 'deliveryRefreshToken', req);
+      res.status(401).json({
+        success: false,
+        error: {
+          code: 'SESSION_REVOKED',
+          message: 'Your session was signed out or is active on another device. Please sign in again.',
+        },
+      });
+      return;
+    }
 
     if (partner.availabilityStatus === 'on_delivery') {
       res.status(409).json({

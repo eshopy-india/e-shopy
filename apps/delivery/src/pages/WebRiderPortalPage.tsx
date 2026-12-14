@@ -52,7 +52,8 @@ const VEHICLE_OPTIONS: Array<{ value: DeliveryVehicleType; label: string }> = [
 
 export default function WebRiderPortalPage({ initialMode = 'register' }: { initialMode?: 'register' | 'login' }) {
   const queryClient = useQueryClient();
-  const { isAuthenticated, partner, setAuth, updatePartnerProfile, clearAuth } = useDeliveryAuthStore();
+  const { isAuthenticated, partner, refreshToken, setAuth, updatePartnerProfile, clearAuth } =
+    useDeliveryAuthStore();
   const [authTab, setAuthTab] = useState<'register' | 'login'>(initialMode);
 
   // Registration form state
@@ -277,17 +278,19 @@ export default function WebRiderPortalPage({ initialMode = 'register' }: { initi
                 startIcon={<LogoutIcon />}
                 onClick={async () => {
                   try {
-                    await api.post('/delivery/logout');
+                    await api.post('/delivery/logout', refreshToken ? { refreshToken } : {});
                   } catch (err: unknown) {
                     const axiosErr = err as {
-                      response?: { status?: number; data?: { error?: { message?: string } } };
+                      response?: { status?: number; data?: { error?: { code?: string; message?: string } } };
                     };
-                    if (axiosErr.response?.status === 409) {
+                    const status = axiosErr.response?.status;
+                    const code = axiosErr.response?.data?.error?.code;
+                    if (!(status === 401 && code === 'SESSION_REVOKED')) {
                       setStatusBanner({
                         type: 'error',
                         text:
                           axiosErr.response?.data?.error?.message ||
-                          'Go Offline and complete any active trip in the app before signing out.',
+                          'Could not sign out on server. Check your connection and try again.',
                       });
                       return;
                     }

@@ -23,7 +23,7 @@ export function getSignOutBlockReason(
 
 export function useDeliverySignOut() {
   const navigate = useNavigate();
-  const { partner, clearAuth } = useDeliveryAuthStore();
+  const { partner, refreshToken, clearAuth } = useDeliveryAuthStore();
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
 
@@ -38,12 +38,14 @@ export function useDeliverySignOut() {
 
       setIsSigningOut(true);
       try {
-        await api.post('/delivery/logout');
+        await api.post('/delivery/logout', refreshToken ? { refreshToken } : {});
       } catch (err: unknown) {
         const axiosErr = err as {
           response?: { status?: number; data?: { error?: { code?: string; message?: string } } };
         };
         const status = axiosErr.response?.status;
+        const code = axiosErr.response?.data?.error?.code;
+
         if (status === 409) {
           const msg =
             axiosErr.response?.data?.error?.message ||
@@ -52,11 +54,12 @@ export function useDeliverySignOut() {
           setIsSigningOut(false);
           return { ok: false, error: msg };
         }
-        // Only proceed cleanly if session was already invalid/revoked or offline network fail isn't blocking logout on offline account
-        if (status && status >= 500) {
+
+        // Only continue local sign-out if the server already cleared/transferred this session.
+        if (!(status === 401 && code === 'SESSION_REVOKED')) {
           const msg =
             axiosErr.response?.data?.error?.message ||
-            'Could not verify sign-out with server. Please try again.';
+            'Could not reach server to sign out and unlock this account. Check your connection and try again.';
           setSignOutError(msg);
           setIsSigningOut(false);
           return { ok: false, error: msg };
@@ -71,7 +74,7 @@ export function useDeliverySignOut() {
       navigate('/login', { replace: true });
       return { ok: true };
     },
-    [partner, clearAuth, navigate],
+    [partner, refreshToken, clearAuth, navigate],
   );
 
   return {

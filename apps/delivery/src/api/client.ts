@@ -64,11 +64,14 @@ api.interceptors.response.use(
     const isAuthEndpoint =
       requestUrl.includes('/delivery/login') ||
       requestUrl.includes('/delivery/register') ||
-      requestUrl.includes('/delivery/refresh') ||
-      requestUrl.includes('/delivery/logout');
+      requestUrl.includes('/delivery/refresh');
 
     const errorCode = error.response?.data?.error?.code;
-    if (error.response?.status === 401 && errorCode === 'SESSION_REVOKED') {
+    if (
+      error.response?.status === 401 &&
+      errorCode === 'SESSION_REVOKED' &&
+      !requestUrl.includes('/delivery/logout')
+    ) {
       useDeliveryAuthStore.getState().clearAuth();
       if (
         typeof window !== 'undefined' &&

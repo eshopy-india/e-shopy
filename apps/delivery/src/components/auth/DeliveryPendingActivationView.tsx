@@ -20,10 +20,12 @@ import {
 } from '@mui/icons-material';
 import { useNavigate } from 'react-router';
 import api from '../../api/client';
+import { useDeliverySignOut } from '../../hooks/useDeliverySignOut';
 import { useDeliveryAuthStore } from '../../store/auth.store';
 
 export default function DeliveryPendingActivationView() {
-  const { partner, updatePartnerProfile, clearAuth } = useDeliveryAuthStore();
+  const { partner, updatePartnerProfile } = useDeliveryAuthStore();
+  const { attemptSignOut, isSigningOut, signOutError } = useDeliverySignOut();
   const navigate = useNavigate();
   const [isChecking, setIsChecking] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -51,13 +53,7 @@ export default function DeliveryPendingActivationView() {
   };
 
   const handleLogout = async () => {
-    try {
-      await api.post('/delivery/logout');
-    } catch {
-      // Pending accounts are offline; ignore network failure on cleanup
-    }
-    clearAuth();
-    navigate('/login', { replace: true });
+    await attemptSignOut();
   };
 
   return (
@@ -89,9 +85,9 @@ export default function DeliveryPendingActivationView() {
           </Typography>
         </Box>
 
-        {statusMessage && (
-          <Alert severity={partner?.status === 'active' ? 'success' : 'info'} sx={{ mb: 2.5 }}>
-            {statusMessage}
+        {(statusMessage || signOutError) && (
+          <Alert severity={signOutError ? 'error' : partner?.status === 'active' ? 'success' : 'info'} sx={{ mb: 2.5 }}>
+            {signOutError || statusMessage}
           </Alert>
         )}
 
@@ -157,10 +153,11 @@ export default function DeliveryPendingActivationView() {
               fullWidth
               variant="outlined"
               color="secondary"
+              disabled={isSigningOut}
               onClick={handleLogout}
-              startIcon={<LogoutIcon />}
+              startIcon={isSigningOut ? <CircularProgress size={16} color="inherit" /> : <LogoutIcon />}
             >
-              Sign Out
+              {isSigningOut ? 'Signing Out...' : 'Sign Out'}
             </Button>
           </Stack>
         </Paper>

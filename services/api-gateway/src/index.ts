@@ -310,6 +310,7 @@ const serviceRoutes: Array<{ path: string; target: string }> = [
   // Delivery Partner Auth, Profile, KYC, Support, APK Release & POD Uploads (auth-service)
   { path: '/api/v1/delivery/register', target: authTarget },
   { path: '/api/v1/delivery/login', target: authTarget },
+  { path: '/api/v1/delivery/logout', target: authTarget },
   { path: '/api/v1/delivery/refresh', target: authTarget },
   { path: '/api/v1/delivery/me', target: authTarget },
   { path: '/api/v1/delivery/support', target: authTarget },
