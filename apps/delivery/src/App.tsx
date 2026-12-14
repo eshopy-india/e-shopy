@@ -1,5 +1,6 @@
-import React, { useEffect } from 'react';
-import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'react-router';
+import React, { useEffect, useRef } from 'react';
+import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router';
+import { App as CapApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { ThemeProvider } from '@mui/material/styles';
 import CssBaseline from '@mui/material/CssBaseline';
@@ -42,6 +43,47 @@ function GuestRoute({ children }: { children?: React.ReactNode }) {
   return children ? <>{children}</> : <Outlet />;
 }
 
+function DeliveryBackButtonHandler() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const navigateRef = useRef(navigate);
+  const pathnameRef = useRef(location.pathname);
+
+  useEffect(() => {
+    navigateRef.current = navigate;
+    pathnameRef.current = location.pathname;
+  }, [navigate, location.pathname]);
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let active = true;
+    const listenerPromise = CapApp.addListener('backButton', ({ canGoBack }) => {
+      if (!active) return;
+      const currentPath = pathnameRef.current;
+      if (currentPath !== '/' && currentPath !== '/login') {
+        if (canGoBack || window.history.length > 1) {
+          navigateRef.current(-1);
+        } else {
+          navigateRef.current('/', { replace: true });
+        }
+        return;
+      }
+      if (canGoBack && currentPath !== '/') {
+        navigateRef.current(-1);
+      } else {
+        void CapApp.exitApp();
+      }
+    });
+
+    return () => {
+      active = false;
+      void listenerPromise.then((handle) => handle.remove());
+    };
+  }, []);
+
+  return null;
+}
+
 export default function App() {
   const fetchReleaseOnce = useDeliveryAppReleaseStore((s) => s.fetchReleaseOnce);
 
@@ -77,6 +119,7 @@ export default function App() {
       <ThemeProvider theme={deliveryTheme}>
         <CssBaseline />
         <BrowserRouter>
+          <DeliveryBackButtonHandler />
           <Routes>
             <Route element={<GuestRoute />}>
               <Route path="/login" element={<LoginPage />} />

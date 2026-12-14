@@ -1,4 +1,4 @@
-import React, { Suspense, useEffect } from 'react';
+import React, { Suspense, useEffect, useRef } from 'react';
 import { Routes, Route, useLocation, useNavigate } from 'react-router';
 import { App as CapApp } from '@capacitor/app';
 import { CircularProgress, Box } from '@mui/material';
@@ -44,16 +44,30 @@ function PageLoader() {
 export default function App() {
   const navigate = useNavigate();
   const location = useLocation();
+  const navigateRef = useRef(navigate);
+  const pathnameRef = useRef(location.pathname);
+
+  useEffect(() => {
+    navigateRef.current = navigate;
+    pathnameRef.current = location.pathname;
+  }, [navigate, location.pathname]);
 
   useEffect(() => {
     if (!isNativeApp()) return;
     let active = true;
     const listenerPromise = CapApp.addListener('backButton', ({ canGoBack }) => {
       if (!active) return;
-      if (canGoBack && location.pathname !== '/') {
-        navigate(-1);
-      } else if (location.pathname !== '/') {
-        navigate('/', { replace: true });
+      const currentPath = pathnameRef.current;
+      if (currentPath !== '/') {
+        if (canGoBack || window.history.length > 1) {
+          navigateRef.current(-1);
+        } else {
+          navigateRef.current('/', { replace: true });
+        }
+        return;
+      }
+      if (canGoBack) {
+        navigateRef.current(-1);
       } else {
         void CapApp.exitApp();
       }
@@ -63,7 +77,7 @@ export default function App() {
       active = false;
       void listenerPromise.then((handle) => handle.remove());
     };
-  }, [location.pathname, navigate]);
+  }, []);
 
   return (
     <ErrorBoundary>

@@ -502,6 +502,20 @@ export default function CheckoutPage() {
           name: 'E-Shopy Store',
           description: `Order #${order.orderNumber || orderId}`,
           order_id: paymentData.orderId || paymentData.razorpayOrderId,
+          config: {
+            display: {
+              blocks: {
+                upi: {
+                  name: 'Pay via UPI',
+                  instruments: [{ method: 'upi' }],
+                },
+              },
+              sequence: ['block.upi'],
+              preferences: {
+                show_default_blocks: true,
+              },
+            },
+          },
           prefill: {
             name: shippingAddress.name,
             email: user?.email || `${shippingAddress.phone}@customer.eshopy.biz`,
@@ -1091,7 +1105,7 @@ export default function CheckoutPage() {
                         />
                       </Box>
                       <Typography variant="body2" color="text.secondary" sx={{ fontSize: '0.85rem' }}>
-                        Secured & processed by {gatewayDisplayName} Payments Gateway
+                        Secured & processed via 256-bit SSL encrypted checkout
                       </Typography>
                     </Box>
                   </Box>
@@ -1355,9 +1369,9 @@ export default function CheckoutPage() {
                 ) : isFullyCoveredByWallet ? (
                   `Pay ₹${formatPriceInr(grandTotal)} with Wallet`
                 ) : effectiveWalletPaise > 0 ? (
-                  `Pay ₹${formatPriceInr(payableViaGatewayPaise)} via ${gatewayDisplayName} (₹${formatPriceInr(effectiveWalletPaise)} from Wallet)`
+                  `Proceed to Payment — ₹${formatPriceInr(payableViaGatewayPaise)} (₹${formatPriceInr(effectiveWalletPaise)} from Wallet)`
                 ) : (
-                  `Pay ₹${formatPriceInr(payableViaGatewayPaise)} via ${gatewayDisplayName}`
+                  `Proceed to Payment — ₹${formatPriceInr(payableViaGatewayPaise)}`
                 )}
               </Button>
             </Paper>
