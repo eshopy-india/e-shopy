@@ -50,7 +50,7 @@ export default function AppUpdateBanner() {
           m: isMobile ? 0 : 2,
           width: '100%',
           maxWidth: isMobile ? '100%' : 420,
-          borderRadius: isMobile ? '22px 22px 0 0' : '20px',
+          borderRadius: isMobile ? '16px 16px 0 0' : '12px',
           p: { xs: 3, sm: 3.5 },
           pb: isMobile ? 'calc(24px + env(safe-area-inset-bottom, 0px))' : 3.5,
           boxShadow: '0 -12px 40px rgba(15, 23, 42, 0.18)',
@@ -102,15 +102,14 @@ export default function AppUpdateBanner() {
           variant="contained"
           onClick={() => void startUpdate()}
           sx={{
-            bgcolor: '#0F172A',
+            bgcolor: '#FF7900',
             color: '#FFFFFF',
-            borderRadius: '999px',
-            py: 1.4,
-            fontWeight: 800,
+            borderRadius: '8px',
+            py: 1.25,
+            fontWeight: 700,
             fontSize: '0.9rem',
-            letterSpacing: '0.04em',
             boxShadow: 'none',
-            '&:hover': { bgcolor: '#1E293B', boxShadow: 'none' },
+            '&:hover': { bgcolor: '#E85D04', boxShadow: 'none' },
           }}
         >
           UPDATE NOW

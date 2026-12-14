@@ -59,70 +59,6 @@ export default function StorefrontLayout() {
   const mobileSearchOpen = useUIStore((s) => s.mobileSearchOpen);
   const toggleMobileSearch = useUIStore((s) => s.toggleMobileSearch);
   const openMobileSearch = useUIStore((s) => s.openMobileSearch);
-  const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
-
-  useEffect(() => {
-    if (!isMobile || typeof window === 'undefined') {
-      setIsKeyboardOpen(false);
-      return;
-    }
-
-    let blurTimer: ReturnType<typeof setTimeout> | null = null;
-    let baselineHeight = window.innerHeight;
-
-    const isTextInput = (el: EventTarget | null): boolean => {
-      if (!(el instanceof HTMLElement)) return false;
-      const tag = el.tagName;
-      if (tag === 'TEXTAREA') return true;
-      if (tag === 'INPUT') {
-        const type = (el as HTMLInputElement).type;
-        return !['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'file'].includes(type);
-      }
-      return el.isContentEditable;
-    };
-
-    const handleFocusIn = (e: FocusEvent) => {
-      if (blurTimer) {
-        clearTimeout(blurTimer);
-        blurTimer = null;
-      }
-      if (isTextInput(e.target)) {
-        setIsKeyboardOpen(true);
-      }
-    };
-
-    const handleFocusOut = () => {
-      if (blurTimer) clearTimeout(blurTimer);
-      blurTimer = setTimeout(() => {
-        if (!isTextInput(document.activeElement)) {
-          setIsKeyboardOpen(false);
-        }
-      }, 120);
-    };
-
-    const handleViewportResize = () => {
-      const vvHeight = window.visualViewport?.height ?? window.innerHeight;
-      if (vvHeight > baselineHeight) {
-        baselineHeight = vvHeight;
-      }
-      if (vvHeight < baselineHeight * 0.78) {
-        setIsKeyboardOpen(true);
-      } else if (!isTextInput(document.activeElement)) {
-        setIsKeyboardOpen(false);
-      }
-    };
-
-    document.addEventListener('focusin', handleFocusIn);
-    document.addEventListener('focusout', handleFocusOut);
-    window.visualViewport?.addEventListener('resize', handleViewportResize);
-
-    return () => {
-      if (blurTimer) clearTimeout(blurTimer);
-      document.removeEventListener('focusin', handleFocusIn);
-      document.removeEventListener('focusout', handleFocusOut);
-      window.visualViewport?.removeEventListener('resize', handleViewportResize);
-    };
-  }, [isMobile]);
 
   const { data: walletData } = useQuery({
     queryKey: ['my-wallet-balance'],
@@ -585,7 +521,6 @@ export default function StorefrontLayout() {
               bgcolor: isLight ? '#FFFFFF' : '#0F172A',
               color: isLight ? '#172B30' : '#FFFFFF',
               borderBottom: `1px solid ${isLight ? '#E5E7EB' : 'rgba(255, 255, 255, 0.08)'}`,
-              paddingTop: nativeApp ? 'env(safe-area-inset-top, 0px)' : 0,
             }}
           >
             <Toolbar sx={{ px: 2, minHeight: 56, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -1266,7 +1201,7 @@ export default function StorefrontLayout() {
       {!isMobile && !nativeApp && <Footer />}
 
       {/* ---- Mobile Native Bottom App Bar (Android / iOS feel) ---- */}
-      {isMobile && !isKeyboardOpen && (
+      {isMobile && (
         <Paper
           elevation={8}
           sx={{
@@ -1275,7 +1210,7 @@ export default function StorefrontLayout() {
             bgcolor: isLight ? 'rgba(255, 255, 255, 0.98)' : 'rgba(15, 23, 42, 0.98)',
             backdropFilter: 'blur(20px)',
             borderTop: `1px solid ${isLight ? '#E5E7EB' : 'rgba(255, 255, 255, 0.08)'}`,
-            paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+            paddingBottom: nativeApp ? 0 : 'env(safe-area-inset-bottom, 0px)',
           }}
         >
           <BottomNavigation
@@ -1333,7 +1268,7 @@ export default function StorefrontLayout() {
       )}
 
       {/* ---- Floating Cart Button ---- */}
-      <Zoom in={itemCount > 0 && !isKeyboardOpen && !location.pathname.startsWith('/cart') && !location.pathname.startsWith('/checkout')}>
+      <Zoom in={itemCount > 0 && !location.pathname.startsWith('/cart') && !location.pathname.startsWith('/checkout')}>
         <Fab
           component={RouterLink}
           to="/cart"

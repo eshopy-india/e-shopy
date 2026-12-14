@@ -20,7 +20,7 @@ const config: CapacitorConfig = {
     },
     SystemBars: {
       style: 'LIGHT',
-      insetsHandling: 'native',
+      insetsHandling: 'disable',
     },
   },
 };
