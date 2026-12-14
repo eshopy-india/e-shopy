@@ -59,6 +59,67 @@ export default function StorefrontLayout() {
   const mobileSearchOpen = useUIStore((s) => s.mobileSearchOpen);
   const toggleMobileSearch = useUIStore((s) => s.toggleMobileSearch);
   const openMobileSearch = useUIStore((s) => s.openMobileSearch);
+  const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
+
+  useEffect(() => {
+    if (!isMobile || typeof window === 'undefined') {
+      setIsKeyboardOpen(false);
+      return;
+    }
+
+    let blurTimer: ReturnType<typeof setTimeout> | null = null;
+    const baselineHeight = window.innerHeight;
+
+    const isTextInput = (el: EventTarget | null): boolean => {
+      if (!(el instanceof HTMLElement)) return false;
+      const tag = el.tagName;
+      if (tag === 'TEXTAREA') return true;
+      if (tag === 'INPUT') {
+        const type = (el as HTMLInputElement).type;
+        return !['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'file'].includes(type);
+      }
+      return el.isContentEditable;
+    };
+
+    const handleFocusIn = (e: FocusEvent) => {
+      if (blurTimer) {
+        clearTimeout(blurTimer);
+        blurTimer = null;
+      }
+      if (isTextInput(e.target)) {
+        setIsKeyboardOpen(true);
+      }
+    };
+
+    const handleFocusOut = () => {
+      if (blurTimer) clearTimeout(blurTimer);
+      blurTimer = setTimeout(() => {
+        if (!isTextInput(document.activeElement)) {
+          setIsKeyboardOpen(false);
+        }
+      }, 120);
+    };
+
+    const handleViewportResize = () => {
+      const vvHeight = window.visualViewport?.height ?? window.innerHeight;
+      if (vvHeight < baselineHeight * 0.78) {
+        setIsKeyboardOpen(true);
+      } else if (!isTextInput(document.activeElement)) {
+        setIsKeyboardOpen(false);
+      }
+    };
+
+    document.addEventListener('focusin', handleFocusIn);
+    document.addEventListener('focusout', handleFocusOut);
+    window.visualViewport?.addEventListener('resize', handleViewportResize);
+
+    return () => {
+      if (blurTimer) clearTimeout(blurTimer);
+      document.removeEventListener('focusin', handleFocusIn);
+      document.removeEventListener('focusout', handleFocusOut);
+      window.visualViewport?.removeEventListener('resize', handleViewportResize);
+    };
+  }, [isMobile]);
 
   const { data: walletData } = useQuery({
     queryKey: ['my-wallet-balance'],
@@ -1202,7 +1263,7 @@ export default function StorefrontLayout() {
       {!isMobile && !nativeApp && <Footer />}
 
       {/* ---- Mobile Native Bottom App Bar (Android / iOS feel) ---- */}
-      {isMobile && (
+      {isMobile && !isKeyboardOpen && (
         <Paper
           elevation={8}
           sx={{
@@ -1269,7 +1330,7 @@ export default function StorefrontLayout() {
       )}
 
       {/* ---- Floating Cart Button ---- */}
-      <Zoom in={itemCount > 0 && !location.pathname.startsWith('/cart') && !location.pathname.startsWith('/checkout')}>
+      <Zoom in={itemCount > 0 && !isKeyboardOpen && !location.pathname.startsWith('/cart') && !location.pathname.startsWith('/checkout')}>
         <Fab
           component={RouterLink}
           to="/cart"

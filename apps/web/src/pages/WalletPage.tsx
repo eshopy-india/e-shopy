@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { forwardRef, useState, type ReactElement, type Ref } from 'react';
 import { useNavigate, Link as RouterLink } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import type { TransitionProps } from '@mui/material/transitions';
 import {
   Box,
   Container,
@@ -17,6 +18,7 @@ import {
   DialogTitle,
   DialogContent,
   DialogActions,
+  Slide,
   TextField,
   InputAdornment,
   IconButton,
@@ -58,6 +60,13 @@ import { loadScript } from '../utils/payment-script';
 import { useAuthStore } from '../store/auth.store';
 import api from '../api/client';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
+
+const TopupSheetTransition = forwardRef(function TopupSheetTransition(
+  props: TransitionProps & { children: ReactElement },
+  ref: Ref<unknown>,
+) {
+  return <Slide direction="up" ref={ref} {...props} />;
+});
 
 export default function WalletPage() {
   const theme = useTheme();
@@ -1117,12 +1126,23 @@ export default function WalletPage() {
       <Dialog
         open={addMoneyOpen}
         onClose={() => !isInitiatingPayment && setAddMoneyOpen(false)}
+        TransitionComponent={isMobile ? TopupSheetTransition : undefined}
         maxWidth="xs"
         fullWidth
+        sx={{
+          '& .MuiDialog-container': {
+            alignItems: isMobile ? 'flex-end' : 'center',
+          },
+        }}
         PaperProps={{
           sx: {
-            borderRadius: '16px',
-            p: 1,
+            m: isMobile ? 0 : 2,
+            width: '100%',
+            maxWidth: isMobile ? '100%' : 420,
+            borderRadius: isMobile ? '22px 22px 0 0' : '20px',
+            p: { xs: 1.5, sm: 1 },
+            pb: isMobile ? 'calc(16px + env(safe-area-inset-bottom, 0px))' : 1,
+            boxShadow: '0 -12px 40px rgba(15, 23, 42, 0.18)',
           },
         }}
       >
@@ -1150,7 +1170,7 @@ export default function WalletPage() {
           )}
 
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Add funds instantly to your E-Shopy wallet via Razorpay using UPI, Cards, Net Banking, or Wallets.
+            Add funds instantly to your E-Shopy wallet using UPI, Cards, Net Banking, or Wallets.
           </Typography>
 
           {/* Amount Input */}
@@ -1228,7 +1248,7 @@ export default function WalletPage() {
           >
             <CheckCircle sx={{ color: '#16a34a', fontSize: '1.1rem' }} />
             <Typography variant="caption" color="text.secondary" fontWeight={600}>
-              100% Secure Checkout powered by Cashfree Payments
+              100% Secure 256-bit Encrypted Checkout
             </Typography>
           </Box>
         </DialogContent>
@@ -1243,12 +1263,13 @@ export default function WalletPage() {
             sx={{
               bgcolor: '#FF7900',
               color: 'white',
-              fontWeight: 700,
-              py: 1.2,
-              borderRadius: '8px',
+              fontWeight: 800,
+              py: 1.35,
+              borderRadius: '999px',
               textTransform: 'none',
               fontSize: '0.95rem',
-              '&:hover': { bgcolor: '#E85D04' },
+              boxShadow: 'none',
+              '&:hover': { bgcolor: '#E85D04', boxShadow: 'none' },
             }}
           >
             {isInitiatingPayment ? 'Connecting to Payment Gateway...' : `Proceed to Pay ₹${amountInput || 0}`}

@@ -15,14 +15,18 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.BufferedInputStream;
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.json.JSONObject;
 
 @CapacitorPlugin(name = "AppUpdate")
 public class AppUpdatePlugin extends Plugin {
@@ -43,6 +47,57 @@ public class AppUpdatePlugin extends Plugin {
         } catch (Exception e) {
             call.reject("Failed to read installed version: " + e.getMessage());
         }
+    }
+
+    @PluginMethod
+    public void checkForUpdate(PluginCall call) {
+        String manifestUrl = call.getString("manifestUrl");
+        if (manifestUrl == null || manifestUrl.trim().isEmpty()) {
+            call.reject("Missing manifestUrl");
+            return;
+        }
+        executor.execute(() -> {
+            HttpURLConnection conn = null;
+            try {
+                String sep = manifestUrl.contains("?") ? "&" : "?";
+                URL url = new URL(manifestUrl.trim() + sep + "t=" + System.currentTimeMillis());
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(15000);
+                conn.setUseCaches(false);
+                conn.setRequestProperty("Cache-Control", "no-cache");
+                conn.connect();
+
+                int code = conn.getResponseCode();
+                if (code < 200 || code >= 300) {
+                    call.reject("HTTP " + code);
+                    return;
+                }
+
+                StringBuilder sb = new StringBuilder();
+                try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8)
+                )) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        sb.append(line);
+                    }
+                }
+
+                JSONObject json = new JSONObject(sb.toString());
+                JSObject ret = new JSObject();
+                ret.put("appId", json.optString("appId", "biz.eshopy.app"));
+                ret.put("versionName", json.optString("versionName", "1.0"));
+                ret.put("versionCode", json.optInt("versionCode", 1));
+                ret.put("apkUrl", json.optString("apkUrl", ""));
+                ret.put("updatedAt", json.optString("updatedAt", ""));
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject("Update check failed: " + e.getMessage());
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        });
     }
 
     @PluginMethod

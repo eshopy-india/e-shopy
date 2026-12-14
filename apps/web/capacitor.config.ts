@@ -6,6 +6,7 @@ const config: CapacitorConfig = {
   webDir: 'dist',
   server: {
     androidScheme: 'https',
+    hostname: 'eshopy.biz',
   },
   android: {
     allowMixedContent: true,

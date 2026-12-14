@@ -21,6 +21,7 @@ export interface ApkDownloadProgress {
 
 interface AppUpdateNativePlugin {
   getInstalledVersion(): Promise<{ versionCode: number; versionName: string }>;
+  checkForUpdate(options: { manifestUrl: string }): Promise<WebAppReleaseManifest>;
   downloadAndInstallApk(options: {
     apkUrl: string;
   }): Promise<{ started: boolean; needsPermission: boolean }>;
@@ -82,14 +83,13 @@ export function useWebAppUpdater(autoCheck = false) {
           setInstalledVersion(installed);
         }
 
-        const resp = await fetch(`${STOREFRONT_RELEASE_MANIFEST_URL}?t=${Date.now()}`, {
-          cache: 'no-store',
+        const manifest = await AppUpdateNative.checkForUpdate({
+          manifestUrl: STOREFRONT_RELEASE_MANIFEST_URL,
         });
-        if (!resp.ok) {
+        if (!manifest || typeof manifest.versionCode !== 'number') {
           if (manual) setCheckMessage('Could not check for updates right now.');
           return null;
         }
-        const manifest = (await resp.json()) as WebAppReleaseManifest;
         setRemoteRelease(manifest);
 
         const currentCode = installed?.versionCode ?? 0;
