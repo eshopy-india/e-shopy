@@ -500,6 +500,37 @@ function main() {
     dryRun: options.dryRun,
   });
 
+  if (options.app === 'web' && versionInfo) {
+    const manifestTarget = 'android-releases/Eshopy-release.json';
+    const manifestPath = path.join(os.tmpdir(), 'Eshopy-release.json');
+    const manifestPayload = {
+      appId: 'biz.eshopy.app',
+      versionName: versionInfo.versionName,
+      versionCode: Number.parseInt(versionInfo.versionCode, 10) || 1,
+      apkUrl: 'https://pub-2672d8e5cfda4a9193da020fa13dc9ac.r2.dev/Eshopy.apk',
+      updatedAt: new Date().toISOString(),
+    };
+    if (!options.dryRun) {
+      fs.writeFileSync(manifestPath, JSON.stringify(manifestPayload, null, 2), 'utf8');
+    }
+    const manifestArgs = [
+      ...wrangler.baseArgs,
+      'r2',
+      'object',
+      'put',
+      manifestTarget,
+      '--file',
+      manifestPath,
+      r2ModeFlag,
+      '--content-type',
+      'application/json',
+    ];
+    runStep(`Step 6/6: Upload Release Manifest (${manifestTarget})`, wrangler.command, manifestArgs, {
+      cwd: REPO_ROOT,
+      dryRun: options.dryRun,
+    });
+  }
+
   if (options.dryRun) {
     console.log('\nDry run complete — no build or upload executed.');
   } else {

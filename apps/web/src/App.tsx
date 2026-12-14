@@ -7,6 +7,7 @@ import ErrorBoundary from './components/ErrorBoundary.tsx';
 import ScrollToTop from './components/ScrollToTop.tsx';
 import GuestRoute from './components/GuestRoute.tsx';
 import ProtectedRoute from './components/ProtectedRoute.tsx';
+import AppUpdateBanner from './components/AppUpdateBanner.tsx';
 import { lazyWithRetry } from './utils/lazyWithRetry.ts';
 import { isNativeApp } from './utils/platform.ts';
 
@@ -82,6 +83,7 @@ export default function App() {
   return (
     <ErrorBoundary>
       <ScrollToTop />
+      <AppUpdateBanner />
       <Suspense fallback={<PageLoader />}>
         <Routes>
           <Route element={<StorefrontLayout />}>

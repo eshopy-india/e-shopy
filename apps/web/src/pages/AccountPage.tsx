@@ -62,6 +62,7 @@ import {
 import CustomerReferralQrDialog from '../components/referral/CustomerReferralQrDialog';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import { useAuthStore } from '../store/auth.store';
+import { useWebAppUpdater } from '../hooks/useWebAppUpdater';
 import api from '../api/client';
 import type { Address } from '@ornate/types';
 
@@ -70,6 +71,17 @@ export default function AccountPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { user, setAuth, clearAuth } = useAuthStore();
+  const {
+    native: isNative,
+    installedVersion,
+    updateAvailable,
+    remoteRelease,
+    isChecking: isCheckingAppUpdate,
+    checkMessage: appUpdateMessage,
+    downloadState: appUpdateDownload,
+    checkForUpdate,
+    startUpdate,
+  } = useWebAppUpdater(false);
 
   const handleLogout = async () => {
     try {
@@ -2285,6 +2297,74 @@ export default function AccountPage() {
               </Grid>
             ))}
           </Grid>
+
+          {isNative && (
+            <Box
+              sx={{
+                mt: 2,
+                pt: 2,
+                borderTop: '1px dashed',
+                borderColor: theme.palette.mode === 'light' ? '#E2E8F0' : 'rgba(255,255,255,0.12)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 1.5,
+              }}
+            >
+              <Box>
+                <Typography variant="body2" fontWeight={700}>
+                  App Version {installedVersion ? `v${installedVersion.versionName}` : 'v1.0'}
+                </Typography>
+                {appUpdateMessage && (
+                  <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block' }}>
+                    {appUpdateMessage}
+                  </Typography>
+                )}
+                {appUpdateDownload.error && (
+                  <Typography variant="caption" sx={{ color: 'error.main', display: 'block' }}>
+                    {appUpdateDownload.error}
+                  </Typography>
+                )}
+              </Box>
+              {updateAvailable && remoteRelease ? (
+                <Button
+                  variant="contained"
+                  size="small"
+                  disabled={appUpdateDownload.status === 'downloading'}
+                  onClick={() => void startUpdate()}
+                  sx={{
+                    bgcolor: '#FF7900',
+                    color: '#FFFFFF',
+                    textTransform: 'none',
+                    fontWeight: 700,
+                    borderRadius: '10px',
+                    '&:hover': { bgcolor: '#E85D04' },
+                  }}
+                >
+                  {appUpdateDownload.status === 'downloading'
+                    ? `Downloading ${appUpdateDownload.progress}%`
+                    : `Update to v${remoteRelease.versionName}`}
+                </Button>
+              ) : (
+                <Button
+                  variant="outlined"
+                  size="small"
+                  disabled={isCheckingAppUpdate}
+                  onClick={() => void checkForUpdate(true)}
+                  sx={{
+                    textTransform: 'none',
+                    fontWeight: 600,
+                    borderRadius: '10px',
+                    borderColor: '#FF7900',
+                    color: '#FF7900',
+                  }}
+                >
+                  {isCheckingAppUpdate ? 'Checking…' : 'Check for App Updates'}
+                </Button>
+              )}
+            </Box>
+          )}
         </Paper>
 
         {/* ================= EMAIL VERIFICATION OTP MODAL (MINIMALIST) ================= */}
