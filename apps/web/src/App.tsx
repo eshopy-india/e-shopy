@@ -7,7 +7,6 @@ import ErrorBoundary from './components/ErrorBoundary.tsx';
 import ScrollToTop from './components/ScrollToTop.tsx';
 import GuestRoute from './components/GuestRoute.tsx';
 import ProtectedRoute from './components/ProtectedRoute.tsx';
-import { useAppReleaseStore } from './store/appRelease.store.ts';
 import { lazyWithRetry } from './utils/lazyWithRetry.ts';
 import { isNativeApp } from './utils/platform.ts';
 
@@ -43,13 +42,8 @@ function PageLoader() {
 }
 
 export default function App() {
-  const fetchReleaseOnce = useAppReleaseStore((s) => s.fetchReleaseOnce);
   const navigate = useNavigate();
   const location = useLocation();
-
-  useEffect(() => {
-    void fetchReleaseOnce();
-  }, [fetchReleaseOnce]);
 
   useEffect(() => {
     if (!isNativeApp()) return;

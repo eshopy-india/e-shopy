@@ -542,6 +542,7 @@ export default function StorefrontLayout() {
               bgcolor: isLight ? '#FFFFFF' : '#0F172A',
               color: isLight ? '#172B30' : '#FFFFFF',
               borderBottom: `1px solid ${isLight ? '#E5E7EB' : 'rgba(255, 255, 255, 0.08)'}`,
+              paddingTop: nativeApp ? 'env(safe-area-inset-top, 0px)' : 0,
             }}
           >
             <Toolbar sx={{ px: 2, minHeight: 56, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
