@@ -68,7 +68,7 @@ export default function StorefrontLayout() {
     }
 
     let blurTimer: ReturnType<typeof setTimeout> | null = null;
-    const baselineHeight = window.innerHeight;
+    let baselineHeight = window.innerHeight;
 
     const isTextInput = (el: EventTarget | null): boolean => {
       if (!(el instanceof HTMLElement)) return false;
@@ -102,6 +102,9 @@ export default function StorefrontLayout() {
 
     const handleViewportResize = () => {
       const vvHeight = window.visualViewport?.height ?? window.innerHeight;
+      if (vvHeight > baselineHeight) {
+        baselineHeight = vvHeight;
+      }
       if (vvHeight < baselineHeight * 0.78) {
         setIsKeyboardOpen(true);
       } else if (!isTextInput(document.activeElement)) {
