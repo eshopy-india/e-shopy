@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useSearchParams, useNavigate, useLocation } from "react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Box,
   Typography,
@@ -53,6 +53,7 @@ import { useUIStore } from "../store/ui.store";
 import api from "../api/client";
 import ProductCard from "./ProductCard";
 import LaunchCountdownBanner from "./LaunchCountdownBanner";
+import PullToRefreshContainer from "./PullToRefreshContainer";
 import { DUMMY_PRODUCTS, DUMMY_CATEGORIES } from "../data/dummyData";
 import type { PublicProduct } from "@ornate/types";
 
@@ -183,6 +184,7 @@ export default function MobileSplitStorefront({
 }: MobileSplitStorefrontProps) {
   const theme = useTheme();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const isLight = theme.palette.mode === "light";
 
@@ -792,6 +794,13 @@ export default function MobileSplitStorefront({
           "&::-webkit-scrollbar-thumb": { bgcolor: "rgba(255, 121, 0, 0.5)", borderRadius: 4 },
         }}
       >
+        <PullToRefreshContainer
+          scrollContainerRef={rightPanelRef}
+          onRefresh={async () => {
+            await queryClient.invalidateQueries();
+            await queryClient.refetchQueries({ type: "active" });
+          }}
+        >
         {/* ── SEARCH INPUT INSIDE RIGHT SECTION ON TOP (Hidden by default, shown on search button click or active search) ── */}
         {(mobileSearchOpen || Boolean(searchTerm.trim())) && (
           <Box
@@ -1248,6 +1257,7 @@ export default function MobileSplitStorefront({
             </Grid>
           )}
         </Box>
+        </PullToRefreshContainer>
       </Box>
 
       {/* ════════════════════════ FILTER POPUP / BOTTOM SHEET ════════════════════════ */}

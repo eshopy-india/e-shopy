@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, type FormEvent } from 'react';
+import { useState, useCallback, useEffect, useRef, type FormEvent } from 'react';
 import { Outlet, useNavigate, useLocation, Link as RouterLink } from 'react-router';
 import {
   AppBar, Toolbar, IconButton, Typography, InputBase, Badge,
@@ -34,6 +34,7 @@ import { useDebounce } from '../hooks/useDebounce';
 import { DUMMY_CATEGORIES } from '../data/dummyData';
 import api from '../api/client';
 import Footer from '../components/Footer.tsx';
+import PullToRefreshContainer from '../components/PullToRefreshContainer.tsx';
 import { getMainLayoutStyles } from './layoutScrollStyles';
 import { isNativeApp } from '../utils/platform.ts';
 
@@ -44,6 +45,7 @@ export default function StorefrontLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const queryClient = useQueryClient();
+  const mainScrollRef = useRef<HTMLDivElement | null>(null);
   const { user, isAuthenticated, clearAuth } = useAuthStore();
 
   // Guard: Storefront only permits customer accounts. If an admin user ever slips into state, immediately purge.
@@ -1190,9 +1192,21 @@ export default function StorefrontLayout() {
       </Menu>
 
       {/* Main Page Outlet */}
-      <Box component="main" sx={layoutStyles.main}>
+      <Box component="main" ref={mainScrollRef} sx={layoutStyles.main}>
         <Box sx={layoutStyles.outletWrapper}>
-          <Outlet />
+          {isMobile && !layoutStyles.isSplitMobile ? (
+            <PullToRefreshContainer
+              scrollContainerRef={mainScrollRef}
+              onRefresh={async () => {
+                await queryClient.invalidateQueries();
+                await queryClient.refetchQueries({ type: 'active' });
+              }}
+            >
+              <Outlet />
+            </PullToRefreshContainer>
+          ) : (
+            <Outlet />
+          )}
         </Box>
         {/* Global Footer inside scrollable main container for mobile non-split pages (web browser only) */}
         {isMobile && !layoutStyles.isSplitMobile && !nativeApp && <Footer />}
