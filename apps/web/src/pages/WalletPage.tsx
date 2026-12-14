@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react';
-import { useSearchParams, useNavigate, Link as RouterLink } from 'react-router';
+import { useState } from 'react';
+import { useNavigate, Link as RouterLink } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Box,
@@ -54,7 +54,7 @@ import {
   CreditCard,
   AccountBalance,
 } from '@mui/icons-material';
-import { load } from '@cashfreepayments/cashfree-js';
+import { loadScript } from '../utils/payment-script';
 import { useAuthStore } from '../store/auth.store';
 import api from '../api/client';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
@@ -65,7 +65,6 @@ export default function WalletPage() {
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
   const { user, isAuthenticated } = useAuthStore();
 
   // Dialog State for Add Money
@@ -119,42 +118,7 @@ export default function WalletPage() {
     enabled: isAuthenticated,
   });
 
-  // Check for return URL callback from Cashfree
-  useEffect(() => {
-    const cfOrderId = searchParams.get('cf_order_id');
-    const topupStatus = searchParams.get('topup_status');
-
-    if (cfOrderId && topupStatus) {
-      setIsVerifyingTopup(true);
-      api
-        .post('/wallet/topup/verify', { cf_order_id: cfOrderId })
-        .then((res) => {
-          setTopupFeedback({
-            type: 'success',
-            message: res.data?.message || 'Wallet top-up verified and credited successfully!',
-          });
-          queryClient.invalidateQueries({ queryKey: ['wallet-info'] });
-          queryClient.invalidateQueries({ queryKey: ['wallet-transactions'] });
-          queryClient.invalidateQueries({ queryKey: ['my-wallet-balance'] });
-        })
-        .catch((err) => {
-          setTopupFeedback({
-            type: 'error',
-            message:
-              err.response?.data?.error?.message ||
-              err.message ||
-              'Payment verification failed or was cancelled.',
-          });
-        })
-        .finally(() => {
-          setIsVerifyingTopup(false);
-          // Clean query params
-          setSearchParams({}, { replace: true });
-        });
-    }
-  }, [searchParams, setSearchParams, queryClient]);
-
-  // Handle Add Money Checkout
+  // Handle Add Money Checkout via Razorpay
   const handleProceedAddMoney = async () => {
     const num = Number(amountInput);
     if (isNaN(num) || num < 1) {
@@ -170,28 +134,96 @@ export default function WalletPage() {
     setIsInitiatingPayment(true);
 
     try {
-      const preferredMode = (import.meta.env.VITE_CASHFREE_MODE || 'sandbox').toLowerCase();
-      const returnUrl = `${window.location.origin}/wallet?topup_status=returned&cf_order_id={order_id}`;
+      const scriptLoaded = await loadScript('https://checkout.razorpay.com/v1/checkout.js');
+      if (!scriptLoaded || !(window as any).Razorpay) {
+        throw new Error('Failed to load Razorpay checkout script. Please check your network connection.');
+      }
 
       const res = await api.post('/wallet/topup/create-session', {
         amount: num,
-        mode: preferredMode,
-        returnUrl,
       });
 
-      const { payment_session_id, environment } = res.data.data;
-      if (!payment_session_id) {
-        throw new Error('Failed to retrieve Cashfree payment session.');
+      const sessionData = res.data?.data;
+      const razorpayOrderId = sessionData?.razorpayOrderId || sessionData?.orderId;
+      const razorpayKeyId = sessionData?.keyId || import.meta.env.VITE_RAZORPAY_KEY_ID;
+
+      if (!razorpayOrderId || !razorpayKeyId) {
+        throw new Error('Failed to initialize Razorpay payment order.');
       }
 
-      const cfMode = (environment || preferredMode) === 'production' ? 'production' : 'sandbox';
-      const cashfree = await load({ mode: cfMode });
-
       setAddMoneyOpen(false);
-      await cashfree.checkout({
-        paymentSessionId: payment_session_id,
-        redirectTarget: '_self',
+      setIsInitiatingPayment(false);
+
+      const rzp = new (window as any).Razorpay({
+        key: razorpayKeyId,
+        amount: sessionData.amount,
+        currency: sessionData.currency || 'INR',
+        name: 'E-Shopy Wallet',
+        description: `Wallet Top-up of ₹${num.toFixed(2)}`,
+        order_id: razorpayOrderId,
+        config: {
+          display: {
+            blocks: {
+              upi: {
+                name: 'Pay via UPI',
+                instruments: [{ method: 'upi' }],
+              },
+            },
+            sequence: ['block.upi'],
+            preferences: {
+              show_default_blocks: true,
+            },
+          },
+        },
+        prefill: {
+          name: user?.fullName || user?.name || '',
+          email: user?.email || '',
+          contact: user?.mobileNumber || user?.phone || '',
+        },
+        theme: { color: '#FF7900' },
+        handler: async (response: {
+          razorpay_payment_id: string;
+          razorpay_order_id: string;
+          razorpay_signature: string;
+        }) => {
+          setIsVerifyingTopup(true);
+          try {
+            const verifyRes = await api.post('/wallet/topup/verify', {
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature,
+            });
+            setTopupFeedback({
+              type: 'success',
+              message: verifyRes.data?.message || 'Wallet top-up verified and credited successfully!',
+            });
+            queryClient.invalidateQueries({ queryKey: ['wallet-info'] });
+            queryClient.invalidateQueries({ queryKey: ['wallet-transactions'] });
+            queryClient.invalidateQueries({ queryKey: ['my-wallet-balance'] });
+          } catch (err: any) {
+            setTopupFeedback({
+              type: 'error',
+              message:
+                err.response?.data?.error?.message ||
+                err.message ||
+                'Payment verification failed.',
+            });
+          } finally {
+            setIsVerifyingTopup(false);
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            setIsInitiatingPayment(false);
+            setTopupFeedback({
+              type: 'error',
+              message: 'Payment window closed. You can retry adding money anytime.',
+            });
+          },
+        },
       });
+
+      rzp.open();
     } catch (err: any) {
       setAddMoneyError(
         err.response?.data?.error?.message || err.message || 'Failed to start payment. Please try again.',
@@ -266,7 +298,7 @@ export default function WalletPage() {
       {/* Top Banner Feedbacks */}
       {isVerifyingTopup && (
         <Alert severity="info" icon={<CircularProgress size={20} />} sx={{ mb: 3, borderRadius: '10px' }}>
-          Verifying your wallet top-up payment with Cashfree. Please wait...
+          Verifying your wallet top-up payment with Razorpay. Please wait...
         </Alert>
       )}
 
@@ -655,7 +687,7 @@ export default function WalletPage() {
               {activeTab === 'commission'
                 ? 'Commissions earned from referral sales will appear here automatically.'
                 : activeTab === 'topup'
-                ? 'Funds added to your wallet via Cashfree will appear here.'
+                ? 'Funds added to your wallet via Razorpay will appear here.'
                 : activeTab === 'order_payment'
                 ? 'Purchases made using your wallet balance will appear here.'
                 : 'Your wallet transaction history will appear here.'}
@@ -1118,7 +1150,7 @@ export default function WalletPage() {
           )}
 
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Add funds instantly to your E-Shopy wallet via Cashfree using UPI, Cards, Net Banking, or Wallets.
+            Add funds instantly to your E-Shopy wallet via Razorpay using UPI, Cards, Net Banking, or Wallets.
           </Typography>
 
           {/* Amount Input */}

@@ -20,8 +20,6 @@ import {
   ChevronRight as ChevronRightIcon,
   Inventory2 as OrdersIcon,
   Logout as LogoutIcon,
-  LightMode as LightModeIcon,
-  DarkMode as DarkModeIcon,
   AccountBalanceWalletOutlined as WalletIcon,
   Login as LoginIcon,
   PersonAddOutlined as PersonAddIcon,
@@ -56,7 +54,7 @@ export default function StorefrontLayout() {
     }
   }, [user, clearAuth, queryClient]);
   const itemCount = useCartStore((s) => s.itemCount);
-  const { mode, toggleTheme } = useThemeStore();
+  const { mode } = useThemeStore();
   const isLight = mode === 'light';
   const mobileSearchOpen = useUIStore((s) => s.mobileSearchOpen);
   const toggleMobileSearch = useUIStore((s) => s.toggleMobileSearch);
@@ -337,25 +335,6 @@ export default function StorefrontLayout() {
 
             {/* Quick Actions */}
             <Stack direction="row" spacing={1.5} alignItems="center" sx={{ flexShrink: 0 }}>
-              {/* Theme Toggle Button */}
-              <Tooltip title={isLight ? 'Switch to Dark Mode' : 'Switch to Light Mode'}>
-                <IconButton
-                  onClick={toggleTheme}
-                  sx={{
-                    color: isLight ? '#374151' : '#F8FAFC',
-                    bgcolor: isLight ? '#F5F6F7' : 'rgba(255,255,255,0.06)',
-                    border: `1px solid ${isLight ? '#E5E7EB' : 'rgba(255,255,255,0.1)'}`,
-                    '&:hover': {
-                      bgcolor: isLight ? '#E5E7EB' : 'rgba(255,255,255,0.14)',
-                      color: '#FF7900',
-                    },
-                    transition: 'all 0.2s',
-                  }}
-                >
-                  {isLight ? <DarkModeIcon fontSize="small" /> : <LightModeIcon fontSize="small" sx={{ color: '#FF7900' }} />}
-                </IconButton>
-              </Tooltip>
-
               <IconButton
                 component={RouterLink}
                 to="/wishlist"
@@ -630,17 +609,6 @@ export default function StorefrontLayout() {
                   }}
                 >
                   <SearchIcon fontSize="small" sx={{ color: mobileSearchOpen ? '#FF7900' : 'inherit' }} />
-                </IconButton>
-
-                <IconButton
-                  onClick={toggleTheme}
-                  size="small"
-                  sx={{
-                    color: isLight ? '#374151' : '#F8FAFC',
-                    p: 0.75,
-                  }}
-                >
-                  {isLight ? <DarkModeIcon fontSize="small" /> : <LightModeIcon fontSize="small" sx={{ color: '#FF7900' }} />}
                 </IconButton>
 
                 <IconButton

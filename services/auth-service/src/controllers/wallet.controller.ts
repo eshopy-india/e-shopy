@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import { Customer } from '../models/customer.model.js';
 import { WalletTransaction } from '../models/wallet-transaction.model.js';
@@ -237,33 +238,27 @@ export async function syncCustomerCommissions(customer: any): Promise<number> {
   return totalNewlyCreditedPaise;
 }
 
-function getCashfreeConfig(requestedMode?: string): {
-  isProd: boolean;
-  appId: string;
-  secretKey: string;
-  baseUrl: string;
-  environment: 'production' | 'sandbox';
-} {
-  const envSetting = (process.env.CASHFREE_ENV ?? 'SANDBOX').toUpperCase();
-  const rawAppId = (process.env.CASHFREE_APP_ID ?? '').trim();
-  const rawSecret = (process.env.CASHFREE_SECRET_KEY ?? '').trim();
-
-  let isProd: boolean;
-  if (requestedMode?.toLowerCase() === 'production') {
-    isProd = true;
-  } else if (requestedMode?.toLowerCase() === 'sandbox') {
-    isProd = false;
-  } else {
-    isProd = envSetting === 'PRODUCTION' && !rawAppId.startsWith('TEST');
-  }
-
+function getRazorpayConfig(): { keyId: string; keySecret: string } {
   return {
-    isProd,
-    appId: rawAppId,
-    secretKey: rawSecret,
-    baseUrl: isProd ? 'https://api.cashfree.com/pg' : 'https://sandbox.cashfree.com/pg',
-    environment: isProd ? 'production' : 'sandbox',
+    keyId: (process.env.RAZORPAY_KEY_ID ?? '').trim(),
+    keySecret: (process.env.RAZORPAY_KEY_SECRET ?? '').trim(),
   };
+}
+
+function verifyRazorpaySignature(
+  orderId: string,
+  paymentId: string,
+  signature: string,
+  secret: string,
+): boolean {
+  if (!orderId || !paymentId || !signature || !secret) return false;
+  const expected = crypto
+    .createHmac('sha256', secret)
+    .update(`${orderId}|${paymentId}`)
+    .digest('hex');
+
+  if (expected.length !== signature.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(expected, 'utf8'), Buffer.from(signature, 'utf8'));
 }
 
 // ─── HELPER: Reconcile & get customer balance + stats ────────────────────────
@@ -504,66 +499,54 @@ export async function createWalletTopupSession(req: Request, res: Response, next
     }
 
     const amountPaise = Math.round(amountRupees * 100);
-    const cfOrderId = `topup_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
     const transactionId = `txn_topup_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
 
-    const requestedMode = req.body.mode || (process.env.CASHFREE_ENV ?? 'SANDBOX').toLowerCase();
-    const cfConfig = getCashfreeConfig(requestedMode);
+    const { keyId, keySecret } = getRazorpayConfig();
 
-    if (!cfConfig.appId || !cfConfig.secretKey) {
+    if (!keyId || !keySecret) {
       res.status(503).json({
         success: false,
-        error: { code: 'PAYMENT_GATEWAY_UNAVAILABLE', message: 'Payment gateway credentials are not configured.' },
+        error: { code: 'PAYMENT_GATEWAY_UNAVAILABLE', message: 'Razorpay credentials are not configured.' },
       });
       return;
     }
 
-    const returnUrl =
-      req.body.returnUrl ||
-      `${process.env.FRONTEND_URL ?? 'https://www.eshopy.biz'}/wallet?topup_status=returned&cf_order_id=${cfOrderId}`;
-
-    const cleanPhone = String(customer.mobileNumber || customer.phone || '9999999999').replace(/\D/g, '').slice(-10) || '9999999999';
-
+    const authHeader = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
     const orderPayload = {
-      order_id: cfOrderId,
-      order_amount: amountRupees,
-      order_currency: 'INR',
-      customer_details: {
-        customer_id: String(customer._id),
-        customer_name: customer.fullName || customer.name || 'Customer',
-        customer_email: customer.email,
-        customer_phone: cleanPhone,
+      amount: amountPaise,
+      currency: 'INR',
+      receipt: transactionId,
+      notes: {
+        type: 'wallet_topup',
+        userId: String(customer._id),
+        customerId: customer.customerId || '',
       },
-      order_meta: {
-        return_url: returnUrl,
-      },
-      order_note: `E-Shopy Wallet Top-up: ₹${amountRupees}`,
     };
 
-    const response = await fetch(`${cfConfig.baseUrl}/orders`, {
+    const response = await fetch('https://api.razorpay.com/v1/orders', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-client-id': cfConfig.appId,
-        'x-client-secret': cfConfig.secretKey,
-        'x-api-version': '2023-08-01',
+        Authorization: `Basic ${authHeader}`,
       },
       body: JSON.stringify(orderPayload),
     });
 
     const responseData: any = await response.json();
 
-    if (!response.ok || !responseData.payment_session_id) {
-      log.error({ responseData, status: response.status }, 'Cashfree wallet top-up session creation failed');
+    if (!response.ok || !responseData?.id) {
+      log.error({ responseData, status: response.status }, 'Razorpay wallet top-up order creation failed');
       res.status(502).json({
         success: false,
         error: {
-          code: responseData.code || 'GATEWAY_ERROR',
-          message: responseData.message || 'Failed to create payment session with Cashfree.',
+          code: responseData?.error?.code || 'GATEWAY_ERROR',
+          message: responseData?.error?.description || 'Failed to create payment order with Razorpay.',
         },
       });
       return;
     }
+
+    const razorpayOrderId: string = responseData.id;
 
     // Save pending transaction
     await WalletTransaction.create({
@@ -575,23 +558,25 @@ export async function createWalletTopupSession(req: Request, res: Response, next
       amount: amountPaise,
       amountRupees,
       status: 'pending',
-      referenceId: cfOrderId,
+      referenceId: razorpayOrderId,
       description: `Wallet Top-up of ₹${amountRupees.toFixed(2)}`,
       metadata: {
-        cfOrderId,
-        paymentSessionId: responseData.payment_session_id,
-        environment: cfConfig.environment,
+        gateway: 'razorpay',
+        razorpayOrderId,
+        keyId,
       },
     });
 
     res.json({
       success: true,
       data: {
-        payment_session_id: responseData.payment_session_id,
-        cf_order_id: cfOrderId,
-        environment: cfConfig.environment,
-        amount: amountRupees,
-        amountPaise,
+        orderId: razorpayOrderId,
+        razorpayOrderId,
+        keyId,
+        amount: amountPaise,
+        amountRupees,
+        currency: responseData.currency || 'INR',
+        transactionId,
       },
     });
   } catch (err) {
@@ -603,13 +588,21 @@ export async function createWalletTopupSession(req: Request, res: Response, next
 export async function verifyWalletTopup(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const userId = req.user!.userId;
-    const { orderId, cf_order_id } = req.body;
-    const cfOrderId = cf_order_id || orderId;
+    const {
+      orderId,
+      razorpay_order_id,
+      razorpay_payment_id,
+      razorpay_signature,
+    } = req.body;
+    const rzpOrderId = razorpay_order_id || orderId;
 
-    if (!cfOrderId) {
+    if (!rzpOrderId || !razorpay_payment_id || !razorpay_signature) {
       res.status(400).json({
         success: false,
-        error: { code: 'INVALID_INPUT', message: 'cf_order_id or orderId is required.' },
+        error: {
+          code: 'INVALID_INPUT',
+          message: 'razorpay_order_id, razorpay_payment_id, and razorpay_signature are required.',
+        },
       });
       return;
     }
@@ -624,7 +617,7 @@ export async function verifyWalletTopup(req: Request, res: Response, next: NextF
     }
 
     const txn = await WalletTransaction.findOne({
-      referenceId: cfOrderId,
+      referenceId: rzpOrderId,
       category: 'topup',
     });
 
@@ -651,80 +644,83 @@ export async function verifyWalletTopup(req: Request, res: Response, next: NextF
       return;
     }
 
-    // Query Cashfree API to check order status
-    const requestedMode = req.body.mode || txn.metadata?.environment || (process.env.CASHFREE_ENV ?? 'SANDBOX').toLowerCase();
-    const cfConfig = getCashfreeConfig(requestedMode);
-
-    const cfRes = await fetch(`${cfConfig.baseUrl}/orders/${cfOrderId}`, {
-      method: 'GET',
-      headers: {
-        'x-client-id': cfConfig.appId,
-        'x-client-secret': cfConfig.secretKey,
-        'x-api-version': '2023-08-01',
-      },
-    });
-
-    const cfOrderData: any = await cfRes.json();
-
-    if (!cfRes.ok) {
-      log.error({ cfOrderData, cfOrderId }, 'Cashfree order fetch failed during top-up verify');
-      res.status(502).json({
+    const { keySecret } = getRazorpayConfig();
+    if (!keySecret) {
+      res.status(503).json({
         success: false,
-        error: { code: 'GATEWAY_ERROR', message: cfOrderData.message || 'Could not verify payment status with Cashfree.' },
+        error: { code: 'PAYMENT_GATEWAY_UNAVAILABLE', message: 'Razorpay credentials are not configured.' },
       });
       return;
     }
 
-    const orderStatus = (cfOrderData.order_status || '').toUpperCase();
-
-    if (orderStatus === 'PAID') {
-      // Atomically increment customer wallet balance
-      const updatedCustomer = await Customer.findOneAndUpdate(
-        { $or: [{ _id: customer._id }, { userId: customer.userId }] },
-        { $inc: { walletBalance: txn.amount } },
-        { new: true },
-      );
-
-      const newBalance = updatedCustomer?.walletBalance || 0;
-
-      txn.status = 'success';
-      txn.balanceAfter = newBalance;
-      txn.balanceAfterRupees = Number((newBalance / 100).toFixed(2));
+    const isValid = verifyRazorpaySignature(rzpOrderId, razorpay_payment_id, razorpay_signature, keySecret);
+    if (!isValid) {
+      txn.status = 'failed';
       txn.metadata = {
         ...txn.metadata,
-        cfOrderStatus: orderStatus,
-        cfPaymentData: cfOrderData,
+        razorpayPaymentId: razorpay_payment_id,
+        failureReason: 'Invalid Razorpay signature',
       };
-      await txn.save();
-
-      res.json({
-        success: true,
-        data: {
-          balance: newBalance,
-          balanceRupees: Number((newBalance / 100).toFixed(2)),
-          amountAdded: txn.amountRupees,
-          transaction: txn,
-        },
-        message: `₹${txn.amountRupees.toFixed(2)} added to your wallet successfully!`,
-      });
-    } else if (orderStatus === 'FAILED' || orderStatus === 'CANCELLED' || orderStatus === 'EXPIRED') {
-      txn.status = 'failed';
-      txn.metadata = { ...txn.metadata, cfOrderStatus: orderStatus };
       await txn.save();
 
       res.status(400).json({
         success: false,
-        error: { code: 'PAYMENT_FAILED', message: `Top-up payment was ${orderStatus.toLowerCase()}.` },
+        error: { code: 'INVALID_SIGNATURE', message: 'Razorpay payment signature verification failed.' },
       });
-    } else {
-      res.json({
-        success: false,
-        data: {
-          orderStatus,
-          message: 'Payment is still being processed. Please refresh in a moment.',
-        },
-      });
+      return;
     }
+
+    // Atomically claim the pending transaction to prevent double-crediting
+    const claimedTxn = await WalletTransaction.findOneAndUpdate(
+      { _id: txn._id, status: 'pending' },
+      { $set: { status: 'success' } },
+      { new: true },
+    );
+
+    if (!claimedTxn) {
+      const refreshed = await WalletTransaction.findById(txn._id);
+      res.json({
+        success: true,
+        data: {
+          balance: customer.walletBalance || 0,
+          balanceRupees: Number(((customer.walletBalance || 0) / 100).toFixed(2)),
+          transaction: refreshed || txn,
+          alreadyProcessed: true,
+        },
+        message: 'Top-up already completed successfully.',
+      });
+      return;
+    }
+
+    // Atomically increment customer wallet balance
+    const updatedCustomer = await Customer.findOneAndUpdate(
+      { $or: [{ _id: customer._id }, { userId: customer.userId }] },
+      { $inc: { walletBalance: txn.amount } },
+      { new: true },
+    );
+
+    const newBalance = updatedCustomer?.walletBalance || 0;
+
+    claimedTxn.balanceAfter = newBalance;
+    claimedTxn.balanceAfterRupees = Number((newBalance / 100).toFixed(2));
+    claimedTxn.metadata = {
+      ...claimedTxn.metadata,
+      gateway: 'razorpay',
+      razorpayOrderId: rzpOrderId,
+      razorpayPaymentId: razorpay_payment_id,
+    };
+    await claimedTxn.save();
+
+    res.json({
+      success: true,
+      data: {
+        balance: newBalance,
+        balanceRupees: Number((newBalance / 100).toFixed(2)),
+        amountAdded: claimedTxn.amountRupees,
+        transaction: claimedTxn,
+      },
+      message: `₹${claimedTxn.amountRupees.toFixed(2)} added to your wallet successfully!`,
+    });
   } catch (err) {
     next(err);
   }
