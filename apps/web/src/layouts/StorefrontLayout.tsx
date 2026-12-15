@@ -23,7 +23,6 @@ import {
   AccountBalanceWalletOutlined as WalletIcon,
   Login as LoginIcon,
   PersonAddOutlined as PersonAddIcon,
-  TwoWheeler as DeliveryBikeIcon,
 } from '@mui/icons-material';
 import { useCartStore } from '../store/cart.store';
 import { useAuthStore } from '../store/auth.store';
@@ -34,6 +33,7 @@ import { useDebounce } from '../hooks/useDebounce';
 import { DUMMY_CATEGORIES } from '../data/dummyData';
 import api from '../api/client';
 import Footer from '../components/Footer.tsx';
+import SocialLinks from '../components/SocialLinks.tsx';
 import PullToRefreshContainer from '../components/PullToRefreshContainer.tsx';
 import { getMainLayoutStyles } from './layoutScrollStyles';
 import { isNativeApp } from '../utils/platform.ts';
@@ -900,37 +900,9 @@ export default function StorefrontLayout() {
               Contact Us
             </Typography>
           </Box>
-          <Button
-            component={RouterLink}
-            to="/delivery"
-            onClick={() => setDrawerOpen(false)}
-            fullWidth
-            variant="outlined"
-            size="small"
-            startIcon={<DeliveryBikeIcon sx={{ color: '#FF7900' }} />}
-            sx={{
-              borderColor: isLight ? '#E5E7EB' : '#334155',
-              color: isLight ? '#172B30' : '#F8FAFC',
-              borderRadius: 1,
-              fontWeight: 700,
-              py: 1,
-              '&:hover': { borderColor: '#FF7900', color: '#FF7900' },
-            }}
-          >
-            Delivery Partner & Rider APK
-          </Button>
-          <Button
-            component="a"
-            href="https://admin.eshopy.biz"
-            target="_blank"
-            rel="noopener noreferrer"
-            fullWidth
-            variant="outlined"
-            size="small"
-            sx={{ borderColor: isLight ? '#E5E7EB' : '#334155', color: isLight ? '#6B7280' : '#94A3B8', borderRadius: 1, fontWeight: 600, py: 1 }}
-          >
-            Admin Management Console
-          </Button>
+          <Box sx={{ py: 0.5 }}>
+            <SocialLinks variant="surface" size="small" label="Follow Us" justifyContent="center" />
+          </Box>
           {isAuthenticated && (
             <Button
               onClick={handleLogout}

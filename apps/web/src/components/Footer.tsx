@@ -1,13 +1,12 @@
 import { Box, Container, Grid, Typography, Link, Divider, Button, useTheme } from '@mui/material';
 import { Link as RouterLink } from 'react-router';
-import {
-  LocationOnOutlined as LocationIcon,
-  PhoneOutlined as PhoneIcon,
-  EmailOutlined as EmailIcon,
-  Android as AndroidIcon,
-  DownloadRounded as DownloadIcon,
-} from '@mui/icons-material';
+import LocationIcon from '@mui/icons-material/LocationOnOutlined';
+import PhoneIcon from '@mui/icons-material/PhoneOutlined';
+import EmailIcon from '@mui/icons-material/EmailOutlined';
+import AndroidIcon from '@mui/icons-material/Android';
+import DownloadIcon from '@mui/icons-material/DownloadRounded';
 import { STOREFRONT_APK_URL } from '../utils/platform';
+import SocialLinks from './SocialLinks';
 
 export default function Footer() {
   const theme = useTheme();
@@ -86,6 +85,9 @@ export default function Footer() {
             >
               Download E-Shopy App (APK)
             </Button>
+            <Box sx={{ mt: 2.5 }}>
+              <SocialLinks variant="footer" size="small" label="Follow Us" />
+            </Box>
           </Grid>
 
           {/* 2. Shop Categories */}

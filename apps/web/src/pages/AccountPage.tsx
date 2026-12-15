@@ -61,6 +61,7 @@ import {
 } from '@mui/icons-material';
 import CustomerReferralQrDialog from '../components/referral/CustomerReferralQrDialog';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
+import SocialLinks from '../components/SocialLinks';
 import { useAuthStore } from '../store/auth.store';
 import { useWebAppUpdater } from '../hooks/useWebAppUpdater';
 import api from '../api/client';
@@ -2298,6 +2299,18 @@ export default function AccountPage() {
             ))}
           </Grid>
 
+          <Box
+            sx={{
+              display: { xs: 'block', md: 'none' },
+              mt: 2.5,
+              pt: 2,
+              borderTop: '1px dashed',
+              borderColor: theme.palette.mode === 'light' ? '#E2E8F0' : 'rgba(255,255,255,0.12)',
+            }}
+          >
+            <SocialLinks variant="surface" size="medium" label="Follow Us" justifyContent="center" />
+          </Box>
+
           {isNative && (
             <Box
               sx={{
@@ -2365,6 +2378,40 @@ export default function AccountPage() {
               )}
             </Box>
           )}
+
+          <Box
+            sx={{
+              display: { xs: 'block', md: 'none' },
+              mt: 2.5,
+              pt: 2,
+              borderTop: '1px dashed',
+              borderColor: theme.palette.mode === 'light' ? '#E2E8F0' : 'rgba(255,255,255,0.12)',
+            }}
+          >
+            <Button
+              variant="outlined"
+              color="error"
+              fullWidth
+              onClick={handleLogout}
+              startIcon={<LogoutIcon />}
+              sx={{
+                borderColor: 'rgba(217, 45, 32, 0.35)',
+                color: '#D92D20',
+                bgcolor: 'rgba(217, 45, 32, 0.04)',
+                fontWeight: 700,
+                fontSize: '0.875rem',
+                textTransform: 'none',
+                borderRadius: '10px',
+                py: 1.1,
+                '&:hover': {
+                  borderColor: '#D92D20',
+                  bgcolor: 'rgba(217, 45, 32, 0.1)',
+                },
+              }}
+            >
+              Sign Out
+            </Button>
+          </Box>
         </Paper>
 
         {/* ================= EMAIL VERIFICATION OTP MODAL (MINIMALIST) ================= */}
