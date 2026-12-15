@@ -15,6 +15,7 @@ import {
   Star as StarIcon,
   CloudUpload as CloudUploadIcon,
   CheckCircle as CheckCircleIcon,
+  Refresh as RefreshIcon,
 } from '@mui/icons-material';
 import api from '../api/client';
 import type { AdminProduct } from '@ornate/types';
@@ -123,6 +124,9 @@ export default function ProductsPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<AdminProduct | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [skuError, setSkuError] = useState<string | null>(null);
+  const [isGeneratingSku, setIsGeneratingSku] = useState(false);
+  const dialogContentRef = React.useRef<HTMLDivElement | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
@@ -220,8 +224,60 @@ export default function ProductsPage() {
 
   const categories = rawCategories && rawCategories.length > 0 ? rawCategories : DEFAULT_CATEGORIES;
 
+  const existingSkuSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of productsData?.items || []) {
+      if (item.sku) set.add(String(item.sku).toUpperCase());
+    }
+    return set;
+  }, [productsData?.items]);
+
+  const pickLocalUnusedSku = () => {
+    for (let i = 0; i < 30; i++) {
+      const candidate = `PROD-${Math.floor(1000 + Math.random() * 9000)}`;
+      if (!existingSkuSet.has(candidate)) return candidate;
+    }
+    return `PROD-${Date.now().toString(36).slice(-5).toUpperCase()}`;
+  };
+
+  const regenerateUniqueAdminSku = async (brandHint?: string, nameHint?: string) => {
+    setIsGeneratingSku(true);
+    setSkuError(null);
+    const localCandidate = pickLocalUnusedSku();
+    setForm((prev) => ({ ...prev, sku: localCandidate }));
+    try {
+      const params = new URLSearchParams();
+      if (brandHint?.trim()) params.set('brand', brandHint.trim());
+      if (nameHint?.trim()) params.set('name', nameHint.trim());
+      const query = params.toString();
+      const resp = await api.get(`/admin/products/generate-sku${query ? `?${query}` : ''}`);
+      const serverSku = resp.data?.data?.sku;
+      if (typeof serverSku === 'string' && serverSku.trim()) {
+        setForm((prev) => ({ ...prev, sku: serverSku.trim().toUpperCase() }));
+      }
+      setFormError((prev) => (prev && prev.toLowerCase().includes('sku') ? null : prev));
+    } catch {
+      // Keep non-colliding local candidate on fallback
+    } finally {
+      setIsGeneratingSku(false);
+    }
+  };
+
   const saveMutation = useMutation({
     mutationFn: async () => {
+      if (!form.name.trim() || form.name.trim().length < 2) {
+        throw new Error('Product Title must be at least 2 characters.');
+      }
+      const cleanSku = form.sku.trim().toUpperCase();
+      if (!cleanSku) {
+        setSkuError('SKU is required. Enter a SKU or click Regenerate.');
+        throw new Error('SKU is required. Enter a SKU or click Regenerate.');
+      }
+      if (!/^[A-Za-z0-9_-]+$/.test(cleanSku)) {
+        setSkuError('SKU may only contain letters, numbers, underscores (_), and hyphens (-).');
+        throw new Error('SKU may only contain letters, numbers, underscores (_), and hyphens (-).');
+      }
+
       const targetCategory = form.category || categories?.[0]?.id || (categories?.[0] as any)?._id;
       if (!targetCategory) {
         throw new Error('Please select a Category / Department.');
@@ -287,9 +343,9 @@ export default function ProductsPage() {
         : null;
 
       const payload = {
-        name: form.name,
-        sku: form.sku.toUpperCase(),
-        brand: form.brand,
+        name: form.name.trim(),
+        sku: form.sku.trim().toUpperCase(),
+        brand: form.brand.trim(),
         category: targetCategory,
         subcategory: form.subcategoryId || null,
         subcategoryId: form.subcategoryId || null,
@@ -341,12 +397,28 @@ export default function ProductsPage() {
       setDialogOpen(false);
       setEditingProduct(null);
       setFormError(null);
+      setSkuError(null);
       showToast(editingProduct ? 'Product updated successfully!' : 'Product created and published successfully!', 'success');
     },
     onError: (err: any) => {
-      const msg = err.message || err.response?.data?.error?.message || 'Failed to save product';
+      const apiErr = err?.response?.data?.error;
+      const detailsList = Array.isArray(apiErr?.details)
+        ? apiErr.details
+            .map((d: any) => (typeof d === 'string' ? d : d?.message))
+            .filter(Boolean)
+        : [];
+      const backendMsg =
+        (detailsList.length > 0 ? detailsList.join(' • ') : null) ||
+        apiErr?.message ||
+        err?.response?.data?.message;
+      const msg = backendMsg || err?.message || 'Failed to save product.';
+
+      if (apiErr?.code === 'SKU_IN_USE' || err?.response?.status === 409) {
+        setSkuError(msg);
+      }
       setFormError(msg);
       showToast(msg, 'error');
+      dialogContentRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     },
   });
 
@@ -418,7 +490,7 @@ export default function ProductsPage() {
     const defaultCatId = firstCat ? (firstCat.id || (firstCat as any)._id) : '';
     setForm({
       name: '',
-      sku: `PROD-${Math.floor(100 + Math.random() * 900)}`,
+      sku: pickLocalUnusedSku(),
       brand: '',
       category: defaultCatId,
       subcategoryId: '',
@@ -439,7 +511,9 @@ export default function ProductsPage() {
       images: [],
     });
     setFormError(null);
+    setSkuError(null);
     setDialogOpen(true);
+    void regenerateUniqueAdminSku();
   };
 
   const openEditDialog = (p: AdminProduct) => {
@@ -508,6 +582,7 @@ export default function ProductsPage() {
       images: initialImages,
     });
     setFormError(null);
+    setSkuError(null);
     setDialogOpen(true);
   };
 
@@ -1065,9 +1140,28 @@ export default function ProductsPage() {
         <DialogTitle sx={{ fontWeight: 900, pb: 1 }}>
           {editingProduct ? 'Edit Product & Pricing' : 'Add New Flagship Product'}
         </DialogTitle>
-        <DialogContent dividers sx={{ p: 3 }}>
+        <DialogContent ref={dialogContentRef} dividers sx={{ p: 3 }}>
           {formError && (
-            <Alert severity="error" sx={{ mb: 3, borderRadius: '6px' }}>{formError}</Alert>
+            <Alert
+              severity="error"
+              sx={{ mb: 3, borderRadius: '6px' }}
+              action={
+                skuError ? (
+                  <Button
+                    color="inherit"
+                    size="small"
+                    startIcon={<RefreshIcon fontSize="small" />}
+                    disabled={isGeneratingSku}
+                    onClick={() => void regenerateUniqueAdminSku(form.brand, form.name)}
+                    sx={{ fontWeight: 800, whiteSpace: 'nowrap' }}
+                  >
+                    Regenerate SKU
+                  </Button>
+                ) : undefined
+              }
+            >
+              {formError}
+            </Alert>
           )}
 
           <Grid container spacing={3}>
@@ -1083,12 +1177,35 @@ export default function ProductsPage() {
             </Grid>
             <Grid item xs={12} sm={4}>
               <TextField
-                label="SKU"
+                label="SKU (Auto-Generated)"
                 required
                 fullWidth
                 size="small"
                 value={form.sku}
-                onChange={(e) => setForm({ ...form, sku: e.target.value })}
+                error={Boolean(skuError)}
+                helperText={skuError || 'Unique SKU (click refresh to regenerate)'}
+                onChange={(e) => {
+                  setSkuError(null);
+                  setForm({ ...form, sku: e.target.value.toUpperCase() });
+                }}
+                InputProps={{
+                  endAdornment: (
+                    <InputAdornment position="end">
+                      <Tooltip title="Generate New Unique SKU">
+                        <span>
+                          <IconButton
+                            size="small"
+                            disabled={isGeneratingSku}
+                            onClick={() => void regenerateUniqueAdminSku(form.brand, form.name)}
+                            aria-label="Regenerate SKU"
+                          >
+                            {isGeneratingSku ? <CircularProgress size={16} /> : <RefreshIcon fontSize="small" />}
+                          </IconButton>
+                        </span>
+                      </Tooltip>
+                    </InputAdornment>
+                  ),
+                }}
               />
             </Grid>
 

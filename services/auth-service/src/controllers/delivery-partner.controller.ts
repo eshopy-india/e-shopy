@@ -29,7 +29,7 @@ import { createLogger } from '@ornate/logger';
 const log = createLogger('delivery-partner-controller');
 const BCRYPT_ROUNDS = Number(process.env.BCRYPT_ROUNDS ?? 12);
 
-const VEHICLE_TYPES = ['bike', 'scooter', 'bicycle', 'car', 'van'] as const;
+const VEHICLE_TYPES = ['bike', 'scooter', 'bicycle', 'three_wheeler', 'car', 'van', 'mini_truck'] as const;
 const KYC_FIELDS = [
   'drivingLicenseUrl',
   'vehicleRcUrl',

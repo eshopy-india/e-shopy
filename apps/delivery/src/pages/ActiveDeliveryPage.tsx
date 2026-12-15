@@ -359,6 +359,26 @@ export default function ActiveDeliveryPage() {
                   : ''}
               </Typography>
             )}
+            {DELIVERY_FEATURE_FLAGS.earnings &&
+              assignment.payoutBreakdown &&
+              (assignment.payoutBreakdown.festivalBonusPaise > 0 || assignment.payoutBreakdown.surgeBonusPaise > 0) && (
+                <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mt: 0.4 }}>
+                  {assignment.payoutBreakdown.surgeBonusPaise > 0 && (
+                    <Chip
+                      size="small"
+                      label={`${assignment.payoutBreakdown.surgeLabel || 'Surge'} +${formatRupeesFromPaise(assignment.payoutBreakdown.surgeBonusPaise)}`}
+                      sx={{ height: 18, fontSize: '0.64rem', fontWeight: 800, bgcolor: '#FEF3C7', color: '#B45309' }}
+                    />
+                  )}
+                  {assignment.payoutBreakdown.festivalBonusPaise > 0 && (
+                    <Chip
+                      size="small"
+                      label={`${assignment.payoutBreakdown.festivalLabel || 'Festival'} +${formatRupeesFromPaise(assignment.payoutBreakdown.festivalBonusPaise)}`}
+                      sx={{ height: 18, fontSize: '0.64rem', fontWeight: 800, bgcolor: '#FCE7F3', color: '#BE185D' }}
+                    />
+                  )}
+                </Stack>
+              )}
           </Box>
           {assignment.isCod ? (
             <Chip

@@ -1,9 +1,12 @@
 import mongoose, { Schema, Document } from 'mongoose';
+import type { DeliveryPayoutRulesConfig } from '@ornate/types';
+import { mergeDeliveryPayoutRules } from '../domain/delivery-lifecycle.js';
 
 export interface IDeliverySettings extends Document {
   key: string;
   autoAssignEnabled: boolean;
   maxAutoAssignRadiusKm: number;
+  payoutRules?: DeliveryPayoutRulesConfig;
   updatedBy?: string;
   createdAt: Date;
   updatedAt: Date;
@@ -14,6 +17,7 @@ const deliverySettingsSchema = new Schema<IDeliverySettings>(
     key: { type: String, required: true, unique: true, default: 'global' },
     autoAssignEnabled: { type: Boolean, default: false },
     maxAutoAssignRadiusKm: { type: Number, default: 25, min: 1, max: 500 },
+    payoutRules: { type: Schema.Types.Mixed, default: undefined },
     updatedBy: { type: String },
   },
   {
@@ -31,6 +35,7 @@ export const DeliverySettings = mongoose.model<IDeliverySettings>(
 export async function getDeliverySettings(): Promise<{
   autoAssignEnabled: boolean;
   maxAutoAssignRadiusKm: number;
+  payoutRules: DeliveryPayoutRulesConfig;
   updatedBy?: string;
   updatedAt?: string;
 }> {
@@ -39,11 +44,13 @@ export async function getDeliverySettings(): Promise<{
     return {
       autoAssignEnabled: false,
       maxAutoAssignRadiusKm: 25,
+      payoutRules: mergeDeliveryPayoutRules(null),
     };
   }
   return {
     autoAssignEnabled: Boolean(doc.autoAssignEnabled),
     maxAutoAssignRadiusKm: Number(doc.maxAutoAssignRadiusKm || 25),
+    payoutRules: mergeDeliveryPayoutRules(doc.payoutRules),
     updatedBy: doc.updatedBy,
     updatedAt: doc.updatedAt instanceof Date ? doc.updatedAt.toISOString() : undefined,
   };
@@ -52,6 +59,7 @@ export async function getDeliverySettings(): Promise<{
 export async function updateDeliverySettings(updates: {
   autoAssignEnabled?: boolean;
   maxAutoAssignRadiusKm?: number;
+  payoutRules?: Partial<DeliveryPayoutRulesConfig>;
   updatedBy?: string;
 }) {
   const setFields: Record<string, unknown> = {};
@@ -64,6 +72,26 @@ export async function updateDeliverySettings(updates: {
     updates.maxAutoAssignRadiusKm >= 1
   ) {
     setFields.maxAutoAssignRadiusKm = Math.min(500, Math.round(updates.maxAutoAssignRadiusKm));
+  }
+  if (updates.payoutRules && typeof updates.payoutRules === 'object') {
+    const existing = await DeliverySettings.findOne({ key: 'global' }).select('payoutRules').lean();
+    const base = mergeDeliveryPayoutRules(existing?.payoutRules);
+    setFields.payoutRules = mergeDeliveryPayoutRules({
+      ...base,
+      ...updates.payoutRules,
+      vehicleRates: {
+        ...base.vehicleRates,
+        ...(updates.payoutRules.vehicleRates || {}),
+      },
+      surge: {
+        ...base.surge,
+        ...(updates.payoutRules.surge || {}),
+      },
+      festivalOffer: {
+        ...base.festivalOffer,
+        ...(updates.payoutRules.festivalOffer || {}),
+      },
+    });
   }
   if (updates.updatedBy) {
     setFields.updatedBy = updates.updatedBy;
@@ -78,6 +106,7 @@ export async function updateDeliverySettings(updates: {
   return {
     autoAssignEnabled: Boolean(doc?.autoAssignEnabled),
     maxAutoAssignRadiusKm: Number(doc?.maxAutoAssignRadiusKm || 25),
+    payoutRules: mergeDeliveryPayoutRules(doc?.payoutRules),
     updatedBy: doc?.updatedBy,
     updatedAt: doc?.updatedAt instanceof Date ? doc.updatedAt.toISOString() : undefined,
   };

@@ -20,15 +20,15 @@ import {
   Snackbar,
   Stack,
   Switch,
+  Tab,
   Table,
   TableBody,
   TableCell,
   TableContainer,
   TableHead,
   TableRow,
+  Tabs,
   TextField,
-  ToggleButton,
-  ToggleButtonGroup,
   Tooltip,
   Typography,
 } from '@mui/material';
@@ -46,6 +46,7 @@ import {
   AccountBalanceWallet as PayoutIcon,
   PhonelinkErase as ResetDeviceIcon,
   TableChart as TableViewIcon,
+  Tune as RatesIcon,
   TwoWheeler as BikeIcon,
   VerifiedUser as KycIcon,
 } from '@mui/icons-material';
@@ -53,6 +54,7 @@ import maplibregl from 'maplibre-gl';
 import type { DeliveryAppReleaseInfo, DeliveryPartnerProfile, DeliveryVehicleType } from '@ornate/types';
 import api from '../api/client';
 import RiderWithdrawalsPanel from '../components/delivery/RiderWithdrawalsPanel';
+import RiderPricingPanel, { VEHICLE_META_LIST } from '../components/delivery/RiderPricingPanel';
 import FilterOptions from '../components/FilterOptions';
 import { TablePaginationBar, usePagination } from '../components/PaginatedTable';
 import {
@@ -78,9 +80,11 @@ export default function DeliveryPartnersPage() {
   const [codFilter, setCodFilter] = useState('all');
   const [dateFilter, setDateFilter] = useState<DateFilterValue>({ ...DEFAULT_DATE_FILTER });
   const [sortBy, setSortBy] = useState('newest');
-  const [viewMode, setViewMode] = useState<'table' | 'map' | 'withdrawals'>(() =>
-    searchParams.get('tab') === 'withdrawals' ? 'withdrawals' : 'table',
-  );
+  const [viewMode, setViewMode] = useState<'table' | 'map' | 'withdrawals' | 'pricing'>(() => {
+    const tab = searchParams.get('tab');
+    if (tab === 'withdrawals' || tab === 'pricing' || tab === 'map') return tab;
+    return 'table';
+  });
   const [toast, setToast] = useState<{ open: boolean; message: string; severity: 'success' | 'error' }>({
     open: false,
     message: '',
@@ -521,57 +525,79 @@ export default function DeliveryPartnersPage() {
 
   return (
     <Box>
-      <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ md: 'center' }} gap={2} sx={{ mb: 3 }}>
-        <Box>
+      <Stack
+        direction={{ xs: 'column', sm: 'row' }}
+        justifyContent="space-between"
+        alignItems={{ sm: 'center' }}
+        gap={2}
+        sx={{ mb: 2 }}
+      >
+        <Box sx={{ minWidth: 0 }}>
           <Typography variant="h5" sx={{ fontWeight: 800, color: '#0f172a' }}>
-            Delivery Partners & Fleet
+            Delivery Partners &amp; Fleet
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            Verify rider KYC documents, manage APK release links, monitor GPS status, and reconcile COD cash
+            Verify rider KYC, manage APK links, track GPS, settle COD cash, and configure per-km rates &amp; festival bonuses
           </Typography>
         </Box>
 
-        <Stack direction="row" spacing={1.25} flexWrap="wrap">
+        <Stack direction="row" spacing={1.25} alignItems="center" sx={{ flexShrink: 0 }}>
           <Button
             variant="outlined"
             startIcon={<AndroidIcon />}
             onClick={handleOpenReleaseModal}
-            sx={{ fontWeight: 700, borderColor: '#10B981', color: '#047857' }}
+            sx={{ fontWeight: 700, borderColor: '#10B981', color: '#047857', whiteSpace: 'nowrap' }}
           >
             APK Release Link
           </Button>
-
-          <ToggleButtonGroup
-            value={viewMode}
-            exclusive
-            onChange={(_e, val) => val && setViewMode(val)}
-            size="small"
-            sx={{ bgcolor: '#fff' }}
-          >
-            <ToggleButton value="table" sx={{ fontWeight: 700 }}>
-              <TableViewIcon fontSize="small" sx={{ mr: 0.5 }} /> Table
-            </ToggleButton>
-            <ToggleButton value="map" sx={{ fontWeight: 700 }}>
-              <MapViewIcon fontSize="small" sx={{ mr: 0.5 }} /> Map
-            </ToggleButton>
-            <ToggleButton value="withdrawals" sx={{ fontWeight: 700 }}>
-              <PayoutIcon fontSize="small" sx={{ mr: 0.5 }} /> Withdrawals
-            </ToggleButton>
-          </ToggleButtonGroup>
 
           <Button
             variant="contained"
             startIcon={<AddIcon />}
             onClick={() => setOpenAddModal(true)}
-            sx={{ bgcolor: '#FF7900', '&:hover': { bgcolor: '#E85D04' }, fontWeight: 700 }}
+            sx={{ bgcolor: '#FF7900', '&:hover': { bgcolor: '#E85D04' }, fontWeight: 700, whiteSpace: 'nowrap' }}
           >
             Add Rider
           </Button>
         </Stack>
       </Stack>
 
+      <Paper
+        elevation={0}
+        sx={{
+          mb: 2.5,
+          px: 1,
+          border: '1px solid #e2e8f0',
+          borderRadius: 2,
+          bgcolor: '#ffffff',
+        }}
+      >
+        <Tabs
+          value={viewMode}
+          onChange={(_e, val) => setViewMode(val)}
+          variant="scrollable"
+          scrollButtons="auto"
+          sx={{
+            minHeight: 44,
+            '& .MuiTab-root': {
+              minHeight: 44,
+              fontWeight: 700,
+              textTransform: 'none',
+              fontSize: '0.86rem',
+            },
+          }}
+        >
+          <Tab value="table" icon={<TableViewIcon fontSize="small" />} iconPosition="start" label="Fleet Table" />
+          <Tab value="map" icon={<MapViewIcon fontSize="small" />} iconPosition="start" label="Live Map" />
+          <Tab value="withdrawals" icon={<PayoutIcon fontSize="small" />} iconPosition="start" label="Withdrawals" />
+          <Tab value="pricing" icon={<RatesIcon fontSize="small" />} iconPosition="start" label="Rates & Incentives" />
+        </Tabs>
+      </Paper>
+
       {viewMode === 'withdrawals' ? (
         <RiderWithdrawalsPanel />
+      ) : viewMode === 'pricing' ? (
+        <RiderPricingPanel />
       ) : (
         <>
           <Grid container spacing={2} sx={{ mb: 3 }}>
@@ -660,11 +686,7 @@ export default function DeliveryPartnersPage() {
                 minWidth: 140,
                 options: [
                   { value: 'all', label: 'All Vehicles' },
-                  { value: 'bike', label: 'Bike' },
-                  { value: 'scooter', label: 'Scooter' },
-                  { value: 'bicycle', label: 'Bicycle' },
-                  { value: 'car', label: 'Car' },
-                  { value: 'van', label: 'Van' },
+                  ...VEHICLE_META_LIST.map((v) => ({ value: v.type, label: v.label })),
                 ],
               },
               {
@@ -772,7 +794,7 @@ export default function DeliveryPartnersPage() {
                             </TableCell>
                             <TableCell>
                               <Typography variant="body2" fontWeight={700} sx={{ textTransform: 'uppercase' }}>
-                                {p.vehicleType} • {p.vehicleNumber}
+                                {(VEHICLE_META_LIST.find((v) => v.type === p.vehicleType)?.shortLabel || p.vehicleType)} • {p.vehicleNumber}
                               </Typography>
                               <Typography variant="caption" color="text.secondary">
                                 {p.city} ({p.pincode})
@@ -1056,11 +1078,9 @@ export default function DeliveryPartnersPage() {
                     value={editForm.vehicleType}
                     onChange={(e) => setEditForm((f) => ({ ...f, vehicleType: e.target.value as DeliveryVehicleType }))}
                   >
-                    <MenuItem value="bike">Motorbike</MenuItem>
-                    <MenuItem value="scooter">Scooter / EV</MenuItem>
-                    <MenuItem value="bicycle">Bicycle</MenuItem>
-                    <MenuItem value="car">Car</MenuItem>
-                    <MenuItem value="van">Delivery Van</MenuItem>
+                    {VEHICLE_META_LIST.map((v) => (
+                      <MenuItem key={v.type} value={v.type}>{v.label}</MenuItem>
+                    ))}
                   </TextField>
                 </Grid>
                 <Grid item xs={12} sm={6}>
@@ -1341,11 +1361,9 @@ export default function DeliveryPartnersPage() {
                   value={vehicleType}
                   onChange={(e) => setVehicleType(e.target.value as DeliveryVehicleType)}
                 >
-                  <MenuItem value="bike">Bike</MenuItem>
-                  <MenuItem value="scooter">Scooter</MenuItem>
-                  <MenuItem value="bicycle">Bicycle</MenuItem>
-                  <MenuItem value="car">Car</MenuItem>
-                  <MenuItem value="van">Van</MenuItem>
+                  {VEHICLE_META_LIST.map((v) => (
+                    <MenuItem key={v.type} value={v.type}>{v.label}</MenuItem>
+                  ))}
                 </TextField>
               </Grid>
               <Grid item xs={12} sm={6}>

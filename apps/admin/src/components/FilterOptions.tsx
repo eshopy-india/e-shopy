@@ -271,9 +271,74 @@ export default function FilterOptions({
     totalCount !== undefined ||
     filteredCount !== undefined;
 
+  const splitSelectRow = selectFilters.length >= 4;
+
+  const selectAndSortControls = (
+    <>
+      {selectFilters.map((f) => (
+        <TextField
+          key={f.key}
+          select
+          size="small"
+          label={f.label}
+          value={f.value}
+          onChange={(e) => f.onChange(e.target.value)}
+          sx={{
+            minWidth: f.minWidth ?? 155,
+            flex: splitSelectRow ? '1 1 155px' : undefined,
+            '& .MuiOutlinedInput-root': {
+              borderRadius: '8px',
+              bgcolor: '#ffffff',
+              fontSize: '0.83rem',
+            },
+          }}
+        >
+          {f.options.map((opt) => (
+            <MenuItem key={opt.value} value={opt.value}>
+              {opt.label}
+              {opt.count !== undefined ? ` (${opt.count})` : ''}
+            </MenuItem>
+          ))}
+        </TextField>
+      ))}
+
+      {sort && sort.options.length > 0 && (
+        <TextField
+          select
+          size="small"
+          label={sort.label || 'Sort'}
+          value={sort.value}
+          onChange={(e) => sort.onChange(e.target.value)}
+          sx={{
+            minWidth: 165,
+            flex: splitSelectRow ? '1 1 165px' : undefined,
+            '& .MuiOutlinedInput-root': {
+              borderRadius: '8px',
+              bgcolor: '#ffffff',
+              fontSize: '0.83rem',
+            },
+          }}
+          InputProps={{
+            startAdornment: (
+              <InputAdornment position="start">
+                <SortIcon fontSize="small" sx={{ color: '#64748b' }} />
+              </InputAdornment>
+            ),
+          }}
+        >
+          {sort.options.map((opt) => (
+            <MenuItem key={opt.value} value={opt.value}>
+              {opt.label}
+            </MenuItem>
+          ))}
+        </TextField>
+      )}
+    </>
+  );
+
   const containerContent = (
     <Stack spacing={1.5}>
-      {/* Row 1: Search + Select/Sort + Primary Actions */}
+      {/* Row 1: Search + (inline Select/Sort if <4 selects) + Primary Actions */}
       <Stack
         direction={{ xs: 'column', lg: 'row' }}
         spacing={1.25}
@@ -297,7 +362,7 @@ export default function FilterOptions({
               onChange={(e) => onSearchChange(e.target.value)}
               sx={{
                 flex: '1 1 260px',
-                maxWidth: { lg: 380 },
+                maxWidth: { lg: splitSelectRow ? 520 : 380 },
                 '& .MuiOutlinedInput-root': {
                   borderRadius: '8px',
                   bgcolor: '#f8fafc',
@@ -325,62 +390,7 @@ export default function FilterOptions({
             />
           )}
 
-          {selectFilters.map((f) => (
-            <TextField
-              key={f.key}
-              select
-              size="small"
-              label={f.label}
-              value={f.value}
-              onChange={(e) => f.onChange(e.target.value)}
-              sx={{
-                minWidth: f.minWidth ?? 165,
-                '& .MuiOutlinedInput-root': {
-                  borderRadius: '8px',
-                  bgcolor: '#ffffff',
-                  fontSize: '0.83rem',
-                },
-              }}
-            >
-              {f.options.map((opt) => (
-                <MenuItem key={opt.value} value={opt.value}>
-                  {opt.label}
-                  {opt.count !== undefined ? ` (${opt.count})` : ''}
-                </MenuItem>
-              ))}
-            </TextField>
-          ))}
-
-          {sort && sort.options.length > 0 && (
-            <TextField
-              select
-              size="small"
-              label={sort.label || 'Sort'}
-              value={sort.value}
-              onChange={(e) => sort.onChange(e.target.value)}
-              sx={{
-                minWidth: 165,
-                '& .MuiOutlinedInput-root': {
-                  borderRadius: '8px',
-                  bgcolor: '#ffffff',
-                  fontSize: '0.83rem',
-                },
-              }}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SortIcon fontSize="small" sx={{ color: '#64748b' }} />
-                  </InputAdornment>
-                ),
-              }}
-            >
-              {sort.options.map((opt) => (
-                <MenuItem key={opt.value} value={opt.value}>
-                  {opt.label}
-                </MenuItem>
-              ))}
-            </TextField>
-          )}
+          {!splitSelectRow && selectAndSortControls}
         </Stack>
 
         {/* Right: Extra Actions + Export + Refresh */}
@@ -389,8 +399,8 @@ export default function FilterOptions({
             direction="row"
             spacing={1}
             alignItems="center"
-            flexWrap="wrap"
-            useFlexGap
+            flexWrap="nowrap"
+            sx={{ flexShrink: 0 }}
             justifyContent={{ xs: 'flex-start', lg: 'flex-end' }}
           >
             {extraActions}
@@ -411,6 +421,7 @@ export default function FilterOptions({
                       fontWeight: 700,
                       fontSize: '0.78rem',
                       textTransform: 'none',
+                      whiteSpace: 'nowrap',
                       '&:hover': { borderColor: '#94a3b8', bgcolor: '#f8fafc' },
                     }}
                   >
@@ -453,6 +464,19 @@ export default function FilterOptions({
           </Stack>
         )}
       </Stack>
+
+      {/* Dedicated clean select/sort row when 4+ select filters are used */}
+      {splitSelectRow && (selectFilters.length > 0 || (sort && sort.options.length > 0)) && (
+        <Stack
+          direction={{ xs: 'column', sm: 'row' }}
+          spacing={1.25}
+          alignItems={{ xs: 'stretch', sm: 'center' }}
+          flexWrap="wrap"
+          useFlexGap
+        >
+          {selectAndSortControls}
+        </Stack>
+      )}
 
       {/* Row 2: Chip Filters + Toggle Filters + Date Range Quick Bar */}
       {(chipFilters.length > 0 || toggleFilters.length > 0 || dateFilter) && (

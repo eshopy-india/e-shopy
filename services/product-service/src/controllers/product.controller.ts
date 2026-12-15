@@ -19,13 +19,58 @@ function generateSlug(name: string, sku: string): string {
   return `${slugify(name, { lower: true, strict: true })}-${sku.toLowerCase()}`;
 }
 
-function generateAutoSku(brand?: string, name?: string): string {
-  const prefixSource = (brand || name || 'PRD').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+function generateAutoSku(brand?: string, name?: string, categoryHint?: string): string {
+  const prefixSource = (brand || categoryHint || name || 'PRD').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
   const prefix = (prefixSource.slice(0, 3) || 'PRD').padEnd(3, 'X');
   const titleSource = (name || 'ITEM').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
   const mid = (titleSource.slice(0, 3) || 'ITM').padEnd(3, '0');
-  const rand = Math.floor(1000 + Math.random() * 9000);
+  const rand = crypto.randomInt(1000, 10000);
   return `${prefix}-${mid}-${rand}`;
+}
+
+async function findUniqueAvailableSku(params: {
+  mode?: 'admin' | 'seller';
+  brand?: string;
+  name?: string;
+  categoryHint?: string;
+}): Promise<string> {
+  const mode = params.mode || 'admin';
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const candidate =
+      mode === 'admin' && !params.brand?.trim() && !params.name?.trim()
+        ? `PROD-${crypto.randomInt(1000, 10000)}`
+        : generateAutoSku(params.brand, params.name, params.categoryHint);
+    const exists = await Product.exists({ sku: candidate });
+    if (!exists) return candidate;
+  }
+
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const hex = crypto.randomBytes(3).toString('hex').toUpperCase();
+    const candidate = mode === 'admin' ? `PROD-${hex}` : `SLR-${hex}`;
+    const exists = await Product.exists({ sku: candidate });
+    if (!exists) return candidate;
+  }
+
+  return `PROD-${Date.now().toString(36).toUpperCase()}`;
+}
+
+/**
+ * GET /api/v1/admin/products/generate-sku
+ * GET /api/v1/seller/products/generate-sku
+ * Generates a SKU verified not to exist in the products collection.
+ */
+export async function generateUniqueSku(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const mode = req.path.includes('/seller/') || req.user?.role === 'seller' ? 'seller' : 'admin';
+    const brand = typeof req.query.brand === 'string' ? req.query.brand : undefined;
+    const name = typeof req.query.name === 'string' ? req.query.name : undefined;
+    const categoryHint = typeof req.query.category === 'string' ? req.query.category : undefined;
+
+    const sku = await findUniqueAvailableSku({ mode, brand, name, categoryHint });
+    res.json({ success: true, data: { sku } });
+  } catch (err) {
+    next(err);
+  }
 }
 
 /**
@@ -293,11 +338,17 @@ export async function createProduct(req: Request, res: Response, next: NextFunct
     }
 
     // Check SKU uniqueness
-    const skuExists = await Product.findOne({ sku: sku.toUpperCase() });
+    const normalizedSku = String(sku || '').trim().toUpperCase();
+    const finalSku = normalizedSku || (await findUniqueAvailableSku({ mode: 'admin', brand, name }));
+    const skuExists = await Product.exists({ sku: finalSku });
     if (skuExists) {
       res.status(409).json({
         success: false,
-        error: { code: 'SKU_IN_USE', message: `SKU ${sku} is already in use.` },
+        error: {
+          code: 'SKU_IN_USE',
+          field: 'sku',
+          message: `SKU "${finalSku}" is already in use by another product. Please enter a different SKU or click Regenerate.`,
+        },
       });
       return;
     }
@@ -306,7 +357,7 @@ export async function createProduct(req: Request, res: Response, next: NextFunct
       await Product.updateMany({ isFeatured: true }, { $set: { isFeatured: false } });
     }
 
-    const slug = generateSlug(name, sku);
+    const slug = generateSlug(name, finalSku);
 
     // Resolve category (must be root) and subcategory details
     const resolvedCat = await resolveCategoryAssignment({
@@ -325,7 +376,7 @@ export async function createProduct(req: Request, res: Response, next: NextFunct
     });
 
     const product = await Product.create({
-      name, slug, sku: sku.toUpperCase(), brand, shortDescription, longDescription,
+      name, slug, sku: finalSku, brand, shortDescription, longDescription,
       category: resolvedCat.categoryId ?? category,
       subcategory: resolvedCat.subcategory,
       subcategoryId: resolvedCat.subcategoryId,
@@ -412,6 +463,26 @@ export async function updateProduct(req: Request, res: Response, next: NextFunct
         order: img.order ?? idx,
       }));
       delete updates.images;
+    }
+
+    if (typeof updates.sku === 'string' && updates.sku.trim()) {
+      const nextSku = updates.sku.trim().toUpperCase();
+      if (nextSku !== product.sku) {
+        const skuConflict = await Product.exists({ sku: nextSku, _id: { $ne: id } });
+        if (skuConflict) {
+          res.status(409).json({
+            success: false,
+            error: {
+              code: 'SKU_IN_USE',
+              field: 'sku',
+              message: `SKU "${nextSku}" is already in use by another product. Please enter a different SKU or click Regenerate.`,
+            },
+          });
+          return;
+        }
+        product.sku = nextSku;
+      }
+      delete updates.sku;
     }
 
     // Update other fields
@@ -750,16 +821,20 @@ export async function sellerCreateProduct(req: Request, res: Response, next: Nex
 
     let skuUpper = String(sku || '').toUpperCase().trim();
     if (!skuUpper) {
-      skuUpper = generateAutoSku(brand, name);
+      skuUpper = await findUniqueAvailableSku({ mode: 'seller', brand, name });
     }
-    const skuExists = await Product.findOne({ sku: skuUpper });
+    const skuExists = await Product.exists({ sku: skuUpper });
     if (skuExists) {
       if (!String(sku || '').trim()) {
-        skuUpper = `${skuUpper}-${Math.floor(10 + Math.random() * 89)}`;
+        skuUpper = await findUniqueAvailableSku({ mode: 'seller', brand, name });
       } else {
         res.status(409).json({
           success: false,
-          error: { code: 'SKU_IN_USE', message: `SKU ${skuUpper} is already in use.` },
+          error: {
+            code: 'SKU_IN_USE',
+            field: 'sku',
+            message: `SKU "${skuUpper}" is already in use by another product. Please enter a different SKU or click Regenerate.`,
+          },
         });
         return;
       }

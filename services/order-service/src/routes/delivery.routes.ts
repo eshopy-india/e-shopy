@@ -21,6 +21,7 @@ import {
   adminAutoAssignOrders,
   adminGetDeliverySettings,
   adminUpdateDeliverySettings,
+  adminPreviewRiderPayout,
   adminTrackOrderDelivery,
   adminCancelOrderDelivery,
   adminListDeliveryAssignments,
@@ -63,6 +64,7 @@ router.get('/admin/orders/:id/delivery/track', requireAuth, adminOrderRoles, adm
 router.post('/admin/orders/:id/delivery/cancel', requireAuth, adminOrderRoles, adminCancelOrderDelivery);
 router.get('/admin/delivery/settings', requireAuth, adminOrderRoles, adminGetDeliverySettings);
 router.patch('/admin/delivery/settings', requireAuth, adminOrderRoles, adminUpdateDeliverySettings);
+router.post('/admin/delivery/settings/preview-payout', requireAuth, adminOrderRoles, adminPreviewRiderPayout);
 router.get('/admin/delivery/assignments', requireAuth, adminOrderRoles, adminListDeliveryAssignments);
 router.get('/admin/delivery/withdrawals', requireAuth, adminWithdrawalRoles, adminListWithdrawalRequests);
 router.patch('/admin/delivery/withdrawals/:id', requireAuth, adminWithdrawalRoles, adminProcessWithdrawalRequest);

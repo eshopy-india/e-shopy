@@ -4,7 +4,7 @@ import {
   adminListProducts, createProduct, updateProduct, deleteProduct, getAdminProduct, setSponsorProduct,
   sellerListProducts, sellerCreateProduct, sellerUpdateProduct,
   storeListProducts, storeCreateProduct, storeUpdateProduct, adminAutoAssignStock,
-  getPublicSellerProducts,
+  getPublicSellerProducts, generateUniqueSku,
 } from '../controllers/product.controller.js';
 import { listCategories, getCategoryBySlug, createCategory, updateCategory, deleteCategory } from '../controllers/category.controller.js';
 import { attachUser, requireRole } from '../middleware/auth.middleware.js';
@@ -39,6 +39,8 @@ router.get('/store/:storeId/products', getPublicSellerProducts);
 // ---- Seller product routes ----
 router.get('/api/v1/seller/products', attachUser, requireRole('seller'), sellerListProducts);
 router.get('/seller/products', attachUser, requireRole('seller'), sellerListProducts);
+router.get('/api/v1/seller/products/generate-sku', attachUser, requireRole('seller'), generateUniqueSku);
+router.get('/seller/products/generate-sku', attachUser, requireRole('seller'), generateUniqueSku);
 router.post('/api/v1/seller/products', attachUser, requireRole('seller'), sellerCreateProduct);
 router.post('/seller/products', attachUser, requireRole('seller'), sellerCreateProduct);
 router.post('/api/v1/seller/products/upload-images', attachUser, requireRole('seller'), uploadMultipleStandaloneImages);
@@ -63,6 +65,8 @@ router.patch('/store/products/:id', attachUser, requireRole('store'), storeUpdat
 // ---- Admin product routes ----
 router.get('/api/v1/admin/products', attachUser, requireRole('catalog_manager'), adminListProducts);
 router.get('/admin/products', attachUser, requireRole('catalog_manager'), adminListProducts);
+router.get('/api/v1/admin/products/generate-sku', attachUser, requireRole('catalog_manager'), generateUniqueSku);
+router.get('/admin/products/generate-sku', attachUser, requireRole('catalog_manager'), generateUniqueSku);
 router.post('/api/v1/admin/products', attachUser, requireRole('catalog_manager'), validate(createProductSchema), createProduct);
 router.post('/admin/products', attachUser, requireRole('catalog_manager'), validate(createProductSchema), createProduct);
 

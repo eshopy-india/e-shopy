@@ -311,6 +311,8 @@ export default function ProductsPage() {
   const [sku, setSku] = useState('');
   const [skuSuffix, setSkuSuffix] = useState(() => String(Math.floor(1000 + Math.random() * 9000)));
   const [skuManuallyEdited, setSkuManuallyEdited] = useState(false);
+  const [skuError, setSkuError] = useState<string | null>(null);
+  const [isGeneratingSku, setIsGeneratingSku] = useState(false);
   const [brand, setBrand] = useState('');
   const [selectedSubcategoryId, setSelectedSubcategoryId] = useState('');
   const [categorySubcategories, setCategorySubcategories] = useState<Array<{ id: string; name: string }>>([]);
@@ -397,10 +399,40 @@ export default function ProductsPage() {
     }).catch(() => {});
   }, [seller?.categoryId, seller?.assignAllSubcategories, seller?.subcategoryIds]);
 
+  const regenerateUniqueSellerSku = async (brandHint = brand, nameHint = name) => {
+    setIsGeneratingSku(true);
+    setSkuError(null);
+    const freshSuffix = String(Math.floor(1000 + Math.random() * 9000));
+    setSkuSuffix(freshSuffix);
+    setSkuManuallyEdited(false);
+    setSku(generateAutoSku(brandHint, nameHint, seller?.subcategoryName || seller?.categoryName, freshSuffix));
+    try {
+      const params = new URLSearchParams();
+      if (brandHint.trim()) params.set('brand', brandHint.trim());
+      if (nameHint.trim()) params.set('name', nameHint.trim());
+      const catHint = seller?.subcategoryName || seller?.categoryName;
+      if (catHint) params.set('category', catHint);
+      const resp = await api.get(`/seller/products/generate-sku?${params.toString()}`);
+      const serverSku = resp.data?.data?.sku;
+      if (typeof serverSku === 'string' && serverSku.trim()) {
+        const clean = serverSku.trim().toUpperCase();
+        setSku(clean);
+        const parts = clean.split('-');
+        if (parts.length >= 3) setSkuSuffix(parts[parts.length - 1]);
+      }
+      setModalError((prev) => (prev && prev.toLowerCase().includes('sku') ? null : prev));
+    } catch {
+      // Keep local generated SKU fallback
+    } finally {
+      setIsGeneratingSku(false);
+    }
+  };
+
   const handleOpenAddModal = () => {
     const freshSuffix = String(Math.floor(1000 + Math.random() * 9000));
     setSkuSuffix(freshSuffix);
     setSkuManuallyEdited(false);
+    setSkuError(null);
     setName('');
     setBrand('');
     setSku(generateAutoSku('', '', seller?.subcategoryName || seller?.categoryName, freshSuffix));
@@ -422,6 +454,7 @@ export default function ProductsPage() {
     setAddStatus('active');
     setModalError(null);
     setOpenAddModal(true);
+    void regenerateUniqueSellerSku('', '');
   };
 
   // One-click Toggle Active/Inactive Handler
@@ -650,7 +683,12 @@ export default function ProductsPage() {
         loadProducts();
       }
     } catch (err: any) {
-      setModalError(err.response?.data?.error?.message || 'Failed to create product.');
+      const apiErr = err?.response?.data?.error;
+      const msg = apiErr?.message || err?.response?.data?.message || err?.message || 'Failed to create product.';
+      if (apiErr?.code === 'SKU_IN_USE' || err?.response?.status === 409) {
+        setSkuError(msg);
+      }
+      setModalError(msg);
     } finally {
       setIsSubmitting(false);
     }
@@ -982,7 +1020,24 @@ export default function ProductsPage() {
         </DialogTitle>
         <DialogContent dividers sx={{ p: 3 }}>
           {modalError && (
-            <Alert severity="error" sx={{ mb: 2.5, borderRadius: 2 }}>
+            <Alert
+              severity="error"
+              sx={{ mb: 2.5, borderRadius: 2 }}
+              action={
+                skuError ? (
+                  <Button
+                    color="inherit"
+                    size="small"
+                    startIcon={<RefreshIcon fontSize="small" />}
+                    disabled={isGeneratingSku}
+                    onClick={() => void regenerateUniqueSellerSku(brand, name)}
+                    sx={{ fontWeight: 800, whiteSpace: 'nowrap' }}
+                  >
+                    Regenerate
+                  </Button>
+                ) : undefined
+              }
+            >
               {modalError}
             </Alert>
           )}
@@ -1012,25 +1067,26 @@ export default function ProductsPage() {
                   label="SKU Code (Auto-Generated) *"
                   placeholder="e.g. SLR-ERG-4821"
                   value={sku}
+                  error={Boolean(skuError)}
+                  helperText={skuError || undefined}
                   onChange={(e) => {
+                    setSkuError(null);
                     setSkuManuallyEdited(true);
                     setSku(e.target.value.toUpperCase());
                   }}
                   InputProps={{
                     endAdornment: (
                       <InputAdornment position="end">
-                        <Tooltip title="Generate New SKU Code">
-                          <IconButton
-                            size="small"
-                            onClick={() => {
-                              const freshSuffix = String(Math.floor(1000 + Math.random() * 9000));
-                              setSkuSuffix(freshSuffix);
-                              setSkuManuallyEdited(false);
-                              setSku(generateAutoSku(brand, name, seller?.subcategoryName || seller?.categoryName, freshSuffix));
-                            }}
-                          >
-                            <RefreshIcon fontSize="small" />
-                          </IconButton>
+                        <Tooltip title="Generate New Unique SKU Code">
+                          <span>
+                            <IconButton
+                              size="small"
+                              disabled={isGeneratingSku}
+                              onClick={() => void regenerateUniqueSellerSku(brand, name)}
+                            >
+                              {isGeneratingSku ? <CircularProgress size={16} /> : <RefreshIcon fontSize="small" />}
+                            </IconButton>
+                          </span>
                         </Tooltip>
                       </InputAdornment>
                     ),

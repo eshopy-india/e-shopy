@@ -86,7 +86,7 @@ const deliveryPartnerSchema = new Schema<IDeliveryPartner>(
     role: { type: String, default: 'delivery_partner', index: true },
     vehicleType: {
       type: String,
-      enum: ['bike', 'scooter', 'bicycle', 'car', 'van'],
+      enum: ['bike', 'scooter', 'bicycle', 'three_wheeler', 'car', 'van', 'mini_truck'],
       default: 'bike',
     },
     vehicleNumber: { type: String, required: true, trim: true, uppercase: true },

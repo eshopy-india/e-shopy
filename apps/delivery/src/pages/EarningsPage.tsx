@@ -656,9 +656,29 @@ export default function EarningsPage() {
                         Order #{trip.orderNumber}
                       </Typography>
                       <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block', fontSize: '0.73rem' }}>
-                        {trip.dropCity || 'Delivery'} •{' '}
+                        {trip.dropCity || 'Delivery'}
+                        {typeof trip.distanceKm === 'number' ? ` (${trip.distanceKm} km)` : ''} •{' '}
                         {trip.deliveredAt ? new Date(trip.deliveredAt).toLocaleString('en-IN') : ''}
                       </Typography>
+                      {trip.payoutBreakdown &&
+                        (trip.payoutBreakdown.festivalBonusPaise > 0 || trip.payoutBreakdown.surgeBonusPaise > 0) && (
+                          <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap sx={{ mt: 0.4 }}>
+                            {trip.payoutBreakdown.surgeBonusPaise > 0 && (
+                              <Chip
+                                size="small"
+                                label={`${trip.payoutBreakdown.surgeLabel || 'Surge'} +${formatRupees(trip.payoutBreakdown.surgeBonusPaise)}`}
+                                sx={{ height: 18, fontSize: '0.63rem', fontWeight: 800, bgcolor: '#FEF3C7', color: '#B45309' }}
+                              />
+                            )}
+                            {trip.payoutBreakdown.festivalBonusPaise > 0 && (
+                              <Chip
+                                size="small"
+                                label={`${trip.payoutBreakdown.festivalLabel || 'Festival'} +${formatRupees(trip.payoutBreakdown.festivalBonusPaise)}`}
+                                sx={{ height: 18, fontSize: '0.63rem', fontWeight: 800, bgcolor: '#FCE7F3', color: '#BE185D' }}
+                              />
+                            )}
+                          </Stack>
+                        )}
                     </Box>
                   </Stack>
                   <Box sx={{ textAlign: 'right', flexShrink: 0 }}>

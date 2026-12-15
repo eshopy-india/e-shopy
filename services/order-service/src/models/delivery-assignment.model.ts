@@ -2,6 +2,7 @@ import mongoose, { Schema, Document } from 'mongoose';
 import type {
   DeliveryAssignmentStatus,
   DeliveryGeoPoint,
+  DeliveryPayoutBreakdown,
   DeliveryStopLocation,
   DeliveryTrackingEvent,
   DeliveryVehicleType,
@@ -9,6 +10,7 @@ import type {
 import {
   ACTIVE_DELIVERY_STATUSES,
   DELIVERY_ASSIGNMENT_STATUSES,
+  DELIVERY_VEHICLE_TYPES,
   formatDropAreaLabel,
   isDropLocationUnlocked,
   maskDropLocationUntilPickup,
@@ -46,8 +48,11 @@ export interface IDeliveryAssignment extends Document {
   codCollectedPaise: number;
   codSettled: boolean;
   payoutPaise: number;
+  payoutBreakdown?: DeliveryPayoutBreakdown;
   tipPaise: number;
   distanceKm?: number;
+  pickupDistanceKm?: number;
+  dropDistanceKm?: number;
   podPhotoUrl?: string;
   podSignatureUrl?: string;
   podRecipientName?: string;
@@ -103,7 +108,7 @@ const deliveryAssignmentSchema = new Schema<IDeliveryAssignment>(
     partnerPhone: { type: String, required: true },
     vehicleType: {
       type: String,
-      enum: ['bike', 'scooter', 'bicycle', 'car', 'van'],
+      enum: [...DELIVERY_VEHICLE_TYPES],
       default: 'bike',
     },
     vehicleNumber: { type: String },
@@ -140,8 +145,11 @@ const deliveryAssignmentSchema = new Schema<IDeliveryAssignment>(
     codCollectedPaise: { type: Number, default: 0 },
     codSettled: { type: Boolean, default: false },
     payoutPaise: { type: Number, default: 4000 },
+    payoutBreakdown: { type: Schema.Types.Mixed, default: undefined },
     tipPaise: { type: Number, default: 0 },
     distanceKm: { type: Number },
+    pickupDistanceKm: { type: Number },
+    dropDistanceKm: { type: Number },
     podPhotoUrl: { type: String },
     podSignatureUrl: { type: String },
     podRecipientName: { type: String },

@@ -23,11 +23,13 @@ import { useDeliveryAuthStore } from '../store/auth.store';
 import { resolveDeliveryDevicePayload } from '../utils/deviceIdentity';
 
 const VEHICLE_OPTIONS: Array<{ value: DeliveryVehicleType; label: string }> = [
-  { value: 'bike', label: 'Motorbike' },
-  { value: 'scooter', label: 'Scooter / EV' },
+  { value: 'bike', label: 'Two-Wheeler (Motorbike)' },
+  { value: 'scooter', label: 'Scooter / EV Two-Wheeler' },
   { value: 'bicycle', label: 'Bicycle' },
-  { value: 'car', label: 'Car' },
+  { value: 'three_wheeler', label: 'Three-Wheeler / Auto' },
+  { value: 'car', label: 'Motor Vehicle (Car)' },
   { value: 'van', label: 'Delivery Van' },
+  { value: 'mini_truck', label: 'Mini Truck / Tempo' },
 ];
 
 export default function RegisterPage() {

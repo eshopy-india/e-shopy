@@ -392,10 +392,40 @@ export default function IncomingOrderPage() {
               />
               <Typography variant="caption" className="tnum" color="text.secondary" sx={{ fontWeight: 700, fontSize: '0.74rem' }}>
                 {totalItemQty} {totalItemQty === 1 ? 'item' : 'items'}
-                {typeof assignment.distanceKm === 'number' ? ` • ${assignment.distanceKm} km away` : ''}
+                {typeof assignment.distanceKm === 'number' ? ` • ${assignment.distanceKm} km` : ''}
               </Typography>
             </Stack>
           </Stack>
+          {assignment.payoutBreakdown && (
+            <Stack direction="row" spacing={0.6} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
+              <Chip
+                size="small"
+                label={`Base ${formatRupeesFromPaise(assignment.payoutBreakdown.basePayPaise)}`}
+                sx={{ height: 20, fontSize: '0.66rem', fontWeight: 700, bgcolor: '#F1F5F9', color: '#334155' }}
+              />
+              {assignment.payoutBreakdown.distancePayPaise > 0 && (
+                <Chip
+                  size="small"
+                  label={`Distance +${formatRupeesFromPaise(assignment.payoutBreakdown.distancePayPaise)}`}
+                  sx={{ height: 20, fontSize: '0.66rem', fontWeight: 700, bgcolor: '#EFF6FF', color: '#1D4ED8' }}
+                />
+              )}
+              {assignment.payoutBreakdown.surgeBonusPaise > 0 && (
+                <Chip
+                  size="small"
+                  label={`${assignment.payoutBreakdown.surgeLabel || 'Surge'} +${formatRupeesFromPaise(assignment.payoutBreakdown.surgeBonusPaise)}`}
+                  sx={{ height: 20, fontSize: '0.66rem', fontWeight: 800, bgcolor: '#FEF3C7', color: '#B45309' }}
+                />
+              )}
+              {assignment.payoutBreakdown.festivalBonusPaise > 0 && (
+                <Chip
+                  size="small"
+                  label={`${assignment.payoutBreakdown.festivalLabel || 'Festival'} +${formatRupeesFromPaise(assignment.payoutBreakdown.festivalBonusPaise)}`}
+                  sx={{ height: 20, fontSize: '0.66rem', fontWeight: 800, bgcolor: '#FCE7F3', color: '#BE185D' }}
+                />
+              )}
+            </Stack>
+          )}
         </Paper>
 
         {/* Pickup Address ONLY */}

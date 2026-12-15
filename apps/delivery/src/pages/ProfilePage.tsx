@@ -462,11 +462,13 @@ export default function ProfilePage() {
                 onChange={(e) => setVehicleType(e.target.value as DeliveryVehicleType)}
                 sx={lockedFieldSx(isVehicleTypeLocked)}
               >
-                <MenuItem value="bike">Motorbike</MenuItem>
-                <MenuItem value="scooter">Scooter / EV</MenuItem>
+                <MenuItem value="bike">Two-Wheeler (Motorbike)</MenuItem>
+                <MenuItem value="scooter">Scooter / EV Two-Wheeler</MenuItem>
                 <MenuItem value="bicycle">Bicycle</MenuItem>
-                <MenuItem value="car">Car</MenuItem>
+                <MenuItem value="three_wheeler">Three-Wheeler / Auto</MenuItem>
+                <MenuItem value="car">Motor Vehicle (Car)</MenuItem>
                 <MenuItem value="van">Delivery Van</MenuItem>
+                <MenuItem value="mini_truck">Mini Truck / Tempo</MenuItem>
               </TextField>
             </Grid>
             <Grid item xs={12} sm={6}>

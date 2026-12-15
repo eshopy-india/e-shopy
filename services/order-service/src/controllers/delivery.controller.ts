@@ -13,7 +13,7 @@ import {
   DEFAULT_PICKUP_GEOFENCE_METERS,
   calculateHaversineKm,
   calculateHaversineMeters,
-  calculatePartnerPayoutPaise,
+  calculatePartnerPayout,
   canTransitionDelivery,
   formatDistanceLabel,
   formatDropAreaLabel,
@@ -40,6 +40,7 @@ import type {
   DeliveryBankDetails,
   DeliveryGeoPoint,
   DeliveryStopLocation,
+  DeliveryVehicleType,
   DeliveryWithdrawalMethod,
   DeliveryWithdrawalRequest,
   OrderDeliveryDetails,
@@ -53,7 +54,7 @@ interface PartnerDoc {
   name: string;
   email?: string;
   mobileNumber: string;
-  vehicleType?: 'bike' | 'scooter' | 'bicycle' | 'car' | 'van';
+  vehicleType?: DeliveryVehicleType;
   vehicleNumber?: string;
   city?: string;
   pincode?: string;
@@ -511,7 +512,7 @@ export async function createAssignmentForOrder(params: {
   const { order, partner, mode, actorLabel, checkPartnerBusy } = params;
   const orderIdStr = String(order._id);
 
-  const [existingActive, existingPartnerActive, pickupLocation, dropLocation] = await Promise.all([
+  const [existingActive, existingPartnerActive, pickupLocation, dropLocation, deliverySettings] = await Promise.all([
     DeliveryAssignment.findOne({
       orderId: orderIdStr,
       status: { $in: [...ACTIVE_DELIVERY_STATUSES] },
@@ -528,6 +529,7 @@ export async function createAssignmentForOrder(params: {
       : Promise.resolve(null),
     resolvePickupLocationForOrder(order, { geocode: true, geocodeTimeoutMs: 700 }),
     buildDropLocationForOrder(order, { geocode: true, geocodeTimeoutMs: 700 }),
+    getDeliverySettings(),
   ]);
 
   if (existingPartnerActive) {
@@ -547,14 +549,29 @@ export async function createAssignmentForOrder(params: {
     err.code = 'ALREADY_ASSIGNED';
     throw err;
   }
-  const distanceKm = calculateHaversineKm(
+  const pickupDistanceKm = calculateHaversineKm(
     partner.currentLocation?.lat,
     partner.currentLocation?.lng,
     pickupLocation.lat,
     pickupLocation.lng,
   );
-  const payoutPaise = calculatePartnerPayoutPaise(order.pricing, distanceKm);
+  const dropDistanceKm = calculateHaversineKm(
+    pickupLocation.lat,
+    pickupLocation.lng,
+    dropLocation.lat,
+    dropLocation.lng,
+  );
   const { isCod, codAmountPaise } = resolveCodDetails(order);
+  const { payoutPaise, breakdown: payoutBreakdown } = calculatePartnerPayout({
+    pricing: order.pricing,
+    pickupDistanceKm,
+    dropDistanceKm,
+    distanceKm: dropDistanceKm ?? pickupDistanceKm,
+    vehicleType: partner.vehicleType || 'bike',
+    isCod,
+    rules: deliverySettings.payoutRules,
+  });
+  const distanceKm = payoutBreakdown.billableDistanceKm;
 
   const now = new Date();
   const initialStatus: DeliveryAssignmentStatus = mode === 'self_claimed' ? 'accepted' : 'assigned';
@@ -609,8 +626,11 @@ export async function createAssignmentForOrder(params: {
     codCollectedPaise: 0,
     codSettled: false,
     payoutPaise,
+    payoutBreakdown,
     tipPaise: 0,
     distanceKm,
+    pickupDistanceKm,
+    dropDistanceKm,
     lastKnownLocation: partner.currentLocation,
     trackingHistory,
     assignedAt: now,
@@ -1865,7 +1885,7 @@ async function computePartnerEarningsSnapshot(partner: PartnerDoc) {
       status: 'delivered',
     })
       .select(
-        'assignmentCode orderNumber status payoutPaise tipPaise codCollectedPaise codSettled dropLocation deliveredAt updatedAt createdAt',
+        'assignmentCode orderNumber status payoutPaise payoutBreakdown tipPaise distanceKm dropDistanceKm codCollectedPaise codSettled dropLocation deliveredAt updatedAt createdAt',
       )
       .sort({ deliveredAt: -1, updatedAt: -1 })
       .limit(50)
@@ -1946,7 +1966,10 @@ async function computePartnerEarningsSnapshot(partner: PartnerDoc) {
       orderNumber: t.orderNumber || '',
       status: t.status || 'delivered',
       payoutPaise: t.payoutPaise || 0,
+      payoutBreakdown: t.payoutBreakdown,
       tipPaise: t.tipPaise || 0,
+      distanceKm: t.distanceKm,
+      dropDistanceKm: t.dropDistanceKm,
       codCollectedPaise: t.codCollectedPaise || 0,
       codSettled: Boolean(t.codSettled),
       dropCity: t.dropLocation?.city || '',
@@ -2794,19 +2817,63 @@ export async function adminUpdateDeliverySettings(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const { autoAssignEnabled, maxAutoAssignRadiusKm } = req.body || {};
+    const { autoAssignEnabled, maxAutoAssignRadiusKm, payoutRules } = req.body || {};
     const updated = await updateDeliverySettings({
       autoAssignEnabled: typeof autoAssignEnabled === 'boolean' ? autoAssignEnabled : undefined,
       maxAutoAssignRadiusKm:
         typeof maxAutoAssignRadiusKm === 'number' ? maxAutoAssignRadiusKm : undefined,
+      payoutRules: payoutRules && typeof payoutRules === 'object' ? payoutRules : undefined,
       updatedBy: req.user?.email || 'Admin',
     });
 
     res.json({
       success: true,
       data: updated,
-      message: `Auto Assign is now ${updated.autoAssignEnabled ? 'ON (Automatic)' : 'OFF (Manual)'}.`,
+      message: payoutRules
+        ? 'Rider payout rates & incentive rules saved.'
+        : `Auto Assign is now ${updated.autoAssignEnabled ? 'ON (Automatic)' : 'OFF (Manual)'}.`,
     });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /api/v1/admin/delivery/settings/preview-payout
+ * Simulates rider trip payout using draft or saved payout rules.
+ */
+export async function adminPreviewRiderPayout(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const {
+      distanceKm,
+      pickupDistanceKm,
+      dropDistanceKm,
+      vehicleType,
+      orderGrandTotalPaise,
+      isCod,
+      payoutRules,
+      simulateAtIso,
+    } = req.body || {};
+    const settings = payoutRules ? null : await getDeliverySettings();
+    const rules = payoutRules || settings?.payoutRules;
+    const simulatedNow = simulateAtIso && !Number.isNaN(Date.parse(simulateAtIso)) ? new Date(simulateAtIso) : new Date();
+
+    const result = calculatePartnerPayout({
+      pricing: { grandTotal: Number(orderGrandTotalPaise || 0) },
+      pickupDistanceKm: typeof pickupDistanceKm === 'number' ? pickupDistanceKm : undefined,
+      dropDistanceKm: typeof dropDistanceKm === 'number' ? dropDistanceKm : typeof distanceKm === 'number' ? distanceKm : undefined,
+      distanceKm: typeof distanceKm === 'number' ? distanceKm : undefined,
+      vehicleType: vehicleType || 'bike',
+      isCod: Boolean(isCod),
+      rules,
+      now: simulatedNow,
+    });
+
+    res.json({ success: true, data: result });
   } catch (err) {
     next(err);
   }

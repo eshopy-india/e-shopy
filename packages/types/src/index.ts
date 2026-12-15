@@ -671,7 +671,98 @@ export type StoreType = SellerType;
 export type StoreProfile = SellerProfile;
 
 // ---- Delivery Partner & Last-Mile Logistics ----
-export type DeliveryVehicleType = 'bike' | 'scooter' | 'bicycle' | 'car' | 'van';
+export type DeliveryVehicleType =
+  | 'bike'
+  | 'scooter'
+  | 'bicycle'
+  | 'three_wheeler'
+  | 'car'
+  | 'van'
+  | 'mini_truck';
+
+export type DeliveryDistanceBasis = 'drop_only' | 'total_route' | 'pickup_only';
+
+export interface DeliveryDistanceSlab {
+  upToKm: number | null;
+  ratePerKmPaise: number;
+}
+
+export interface DeliveryVehicleRateCard {
+  vehicleType: DeliveryVehicleType;
+  label?: string;
+  enabled: boolean;
+  basePayPaise: number;
+  baseDistanceKm: number;
+  perKmPaise: number;
+  slabs?: DeliveryDistanceSlab[];
+  minPayoutPaise?: number;
+  maxPayoutPaise?: number | null;
+}
+
+export interface DeliverySurgeWindow {
+  id: string;
+  label: string;
+  startTime: string;
+  endTime: string;
+  daysOfWeek: number[];
+  bonusType: 'flat' | 'multiplier';
+  flatBonusPaise: number;
+  multiplier: number;
+  enabled: boolean;
+}
+
+export interface DeliverySurgeConfig {
+  manualActive: boolean;
+  manualLabel?: string;
+  manualBonusType: 'flat' | 'multiplier';
+  manualFlatBonusPaise: number;
+  manualMultiplier: number;
+  scheduledWindows: DeliverySurgeWindow[];
+}
+
+export interface DeliveryFestivalOfferConfig {
+  enabled: boolean;
+  title: string;
+  bonusType: 'flat' | 'percentage';
+  flatBonusPaise: number;
+  percentageBonus: number;
+  minOrderAmountPaise: number;
+  startAt?: string;
+  endAt?: string;
+}
+
+export interface DeliveryPayoutRulesConfig {
+  distanceBasis: DeliveryDistanceBasis;
+  fallbackDistanceKm: number;
+  defaultBasePayPaise: number;
+  defaultBaseDistanceKm: number;
+  defaultPerKmPaise: number;
+  highValueThresholdPaise: number;
+  highValueBonusPaise: number;
+  codHandlingBonusPaise: number;
+  minPayoutPaise: number;
+  maxPayoutPaise?: number | null;
+  vehicleRates: Partial<Record<DeliveryVehicleType, DeliveryVehicleRateCard>>;
+  surge: DeliverySurgeConfig;
+  festivalOffer: DeliveryFestivalOfferConfig;
+}
+
+export interface DeliveryPayoutBreakdown {
+  vehicleType: DeliveryVehicleType;
+  distanceBasis: DeliveryDistanceBasis;
+  pickupDistanceKm?: number;
+  dropDistanceKm?: number;
+  billableDistanceKm: number;
+  basePayPaise: number;
+  distancePayPaise: number;
+  surgeBonusPaise: number;
+  surgeLabel?: string;
+  festivalBonusPaise: number;
+  festivalLabel?: string;
+  highValueBonusPaise: number;
+  codBonusPaise: number;
+  totalPayoutPaise: number;
+}
 export type DeliveryPartnerStatus = 'pending_approval' | 'active' | 'suspended';
 export type DeliveryKycStatus = 'unverified' | 'submitted' | 'verified' | 'rejected';
 export type DeliveryAvailabilityStatus = 'offline' | 'online' | 'on_delivery';
@@ -884,6 +975,7 @@ export interface DeliveryCandidatePartner {
 export interface DeliverySettingsConfig {
   autoAssignEnabled: boolean;
   maxAutoAssignRadiusKm: number;
+  payoutRules?: DeliveryPayoutRulesConfig;
   updatedBy?: string;
   updatedAt?: string;
 }
@@ -924,8 +1016,11 @@ export interface DeliveryAssignment {
   codCollectedPaise: number;
   codSettled: boolean;
   payoutPaise: number;
+  payoutBreakdown?: DeliveryPayoutBreakdown;
   tipPaise: number;
   distanceKm?: number;
+  pickupDistanceKm?: number;
+  dropDistanceKm?: number;
   podPhotoUrl?: string;
   podSignatureUrl?: string;
   podRecipientName?: string;
@@ -1020,7 +1115,10 @@ export interface DeliveryEarningsSummary {
     orderNumber: string;
     status: DeliveryAssignmentStatus;
     payoutPaise: number;
+    payoutBreakdown?: DeliveryPayoutBreakdown;
     tipPaise: number;
+    distanceKm?: number;
+    dropDistanceKm?: number;
     codCollectedPaise: number;
     codSettled: boolean;
     dropCity: string;
