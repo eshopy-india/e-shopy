@@ -12,6 +12,7 @@ import { emitSearchEvent } from '../utils/search-event.js';
 import { allocateStockForProduct, autoAssignUnassignedStockToSeller } from '../utils/stock-allocation.js';
 import { syncProductToInventory } from '../utils/inventory-sync.js';
 import { buildDateRangeCondition } from '../utils/date-filter.js';
+import { getPublicProductVisibilityFilter } from '../utils/visibility.js';
 
 const log = createLogger('product-controller');
 
@@ -148,21 +149,27 @@ export async function listProducts(req: Request, res: Response, next: NextFuncti
     const brand = req.query.brand as string | undefined;
     const sort = (req.query.sort as string) ?? 'newest';
 
-    const filter: Record<string, unknown> = { status: 'active', isPublished: true };
+    const visibilityFilter = await getPublicProductVisibilityFilter();
+    const andClauses: Record<string, unknown>[] = [visibilityFilter];
     if (category) {
-      filter.$or = [
-        { category },
-        { subcategory: category },
-        { subcategoryId: String(category) },
-      ];
+      andClauses.push({
+        $or: [
+          { category },
+          { subcategory: category },
+          { subcategoryId: String(category) },
+        ],
+      });
     }
     if (subcategory) {
-      filter.$or = [
-        { subcategory },
-        { subcategoryId: String(subcategory) },
-      ];
+      andClauses.push({
+        $or: [
+          { subcategory },
+          { subcategoryId: String(subcategory) },
+        ],
+      });
     }
-    if (brand) filter.brand = brand;
+    if (brand) andClauses.push({ brand });
+    const filter: Record<string, unknown> = andClauses.length === 1 ? andClauses[0] : { $and: andClauses };
 
     const sortMap: Record<string, Record<string, number>> = {
       newest: { createdAt: -1 },
@@ -206,10 +213,9 @@ export async function listProducts(req: Request, res: Response, next: NextFuncti
 // GET /api/v1/products/:slug
 export async function getProductBySlug(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
+    const visibilityFilter = await getPublicProductVisibilityFilter();
     const product = await Product.findOne({
-      slug: req.params.slug,
-      status: 'active',
-      isPublished: true,
+      $and: [{ slug: req.params.slug }, visibilityFilter],
     })
       .select('-priceHistory')
       .populate('category', 'name slug')
@@ -234,23 +240,25 @@ export async function getProductBySlug(req: Request, res: Response, next: NextFu
 // GET /api/v1/products/featured
 export async function getFeaturedProduct(_req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
+    const visibilityFilter = await getPublicProductVisibilityFilter();
+
     // 1. Explicitly sponsor/featured product
-    let product: any = await Product.findOne({ isFeatured: true, status: 'active', isPublished: true })
+    let product: any = await Product.findOne({ $and: [{ isFeatured: true }, visibilityFilter] })
       .select('-priceHistory')
       .populate('category', 'name slug')
       .lean();
 
     // 2. Fallback to active product with deal
     if (!product) {
-      product = await Product.findOne({ 'pricing.deal.isActive': true, status: 'active', isPublished: true })
+      product = await Product.findOne({ $and: [{ 'pricing.deal.isActive': true }, visibilityFilter] })
         .select('-priceHistory')
         .populate('category', 'name slug')
         .lean();
     }
 
-    // 3. Fallback to any active published product
+    // 3. Fallback to any active published product in a seller-assigned subcategory
     if (!product) {
-      product = await Product.findOne({ status: 'active', isPublished: true })
+      product = await Product.findOne(visibilityFilter)
         .select('-priceHistory')
         .populate('category', 'name slug')
         .lean();

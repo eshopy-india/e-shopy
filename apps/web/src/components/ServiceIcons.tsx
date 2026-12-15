@@ -413,4 +413,67 @@ export function DeliveryServiceIcon(props: ServiceIconProps) {
   );
 }
 
+export function CarrierServiceIcon(props: ServiceIconProps) {
+  return (
+    <svg
+      viewBox="0 0 64 64"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      style={{ width: "100%", height: "100%", display: "block" }}
+      {...(props as any)}
+    >
+      <defs>
+        <linearGradient id="carrierBoxBody" x1="10" y1="20" x2="54" y2="56" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#FBBF24" />
+          <stop offset="55%" stopColor="#F59E0B" />
+          <stop offset="100%" stopColor="#D97706" />
+        </linearGradient>
+        <linearGradient id="carrierBoxTop" x1="12" y1="10" x2="52" y2="26" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#FEF3C7" />
+          <stop offset="100%" stopColor="#FCD34D" />
+        </linearGradient>
+        <linearGradient id="carrierTape" x1="28" y1="12" x2="36" y2="38" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#FF7900" />
+          <stop offset="100%" stopColor="#EA580C" />
+        </linearGradient>
+        <filter id="carrierDropShadow" x="-2" y="2" width="68" height="64" filterUnits="userSpaceOnUse">
+          <feDropShadow dx="0" dy="3.5" stdDeviation="3" floodColor="#B45309" floodOpacity="0.3" />
+        </filter>
+      </defs>
+      <g filter="url(#carrierDropShadow)">
+        {/* Cargo Box Lid */}
+        <path
+          d="M12 20L20 12H44L52 20H12Z"
+          fill="url(#carrierBoxTop)"
+          stroke="#92400E"
+          strokeWidth="1.6"
+          strokeLinejoin="round"
+        />
+        {/* Cargo Box Body */}
+        <rect
+          x="12"
+          y="20"
+          width="40"
+          height="32"
+          rx="5"
+          fill="url(#carrierBoxBody)"
+          stroke="#92400E"
+          strokeWidth="1.6"
+        />
+        {/* Packing Tape / Express Strap */}
+        <path d="M27 12H37L36 20V34L32 31L28 34V20L27 12Z" fill="url(#carrierTape)" />
+        {/* Express Pin Badge */}
+        <circle cx="46" cy="45" r="10" fill="#172B30" stroke="#FFFFFF" strokeWidth="2" />
+        <path
+          d="M42.5 45.5L46 42L49.5 45.5M46 42V49"
+          stroke="#FF7900"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </g>
+    </svg>
+  );
+}
+
 

@@ -117,6 +117,8 @@ export interface Category {
   ancestors: Array<{ id: string; name: string; slug: string }>;
   order: number;
   isActive: boolean;
+  isSellerAssigned?: boolean;
+  assignedSellers?: Array<{ sellerId: string; storeId?: string; name: string }>;
   children?: Category[];
   productCount?: number;
   seoTitle?: string;
@@ -976,6 +978,7 @@ export interface DeliverySettingsConfig {
   autoAssignEnabled: boolean;
   maxAutoAssignRadiusKm: number;
   payoutRules?: DeliveryPayoutRulesConfig;
+  carrierRates?: Partial<Record<CarrierVehicleOptionKey, CarrierVehicleRateConfig>>;
   updatedBy?: string;
   updatedAt?: string;
 }
@@ -983,6 +986,7 @@ export interface DeliverySettingsConfig {
 export interface DeliveryAssignment {
   id: string;
   assignmentCode: string;
+  taskType?: 'ecommerce' | 'carrier';
   orderId: string;
   orderNumber: string;
   partnerId: string;
@@ -1015,6 +1019,8 @@ export interface DeliveryAssignment {
   codAmountPaise: number;
   codCollectedPaise: number;
   codSettled: boolean;
+  carrierPackageInfo?: CarrierPackageInfo;
+  firebaseOtpRequired?: boolean;
   payoutPaise: number;
   payoutBreakdown?: DeliveryPayoutBreakdown;
   tipPaise: number;
@@ -1457,4 +1463,158 @@ export interface CommissionOverviewTreeResponse {
     distributionPercent: number;
   };
   nodes: CommissionOverviewNode[];
+}
+
+// ---- E-Shopy Carrier (On-Demand Parcel & Goods Logistics) ----
+export type CarrierVehicleOptionKey =
+  | 'two_wheeler'
+  | 'three_wheeler'
+  | 'car'
+  | 'van'
+  | 'mini_truck';
+
+export type CarrierOrderStatus =
+  | 'payment_pending'
+  | 'searching_rider'
+  | 'rider_assigned'
+  | 'rider_accepted'
+  | 'arrived_pickup'
+  | 'picked_up'
+  | 'in_transit'
+  | 'arrived_drop'
+  | 'delivered'
+  | 'failed'
+  | 'cancelled';
+
+export type CarrierPackageCategory =
+  | 'gift'
+  | 'documents'
+  | 'electronics'
+  | 'apparel'
+  | 'groceries'
+  | 'household'
+  | 'other';
+
+export interface CarrierPackageInfo {
+  category: CarrierPackageCategory;
+  description: string;
+  weightLabel: string;
+  isFragile: boolean;
+  deliveryInstructions?: string;
+  declaredValuePaise?: number;
+}
+
+export interface CarrierVehicleRateConfig {
+  vehicleKey: CarrierVehicleOptionKey;
+  label: string;
+  subtitle: string;
+  capacityKg: number;
+  dimensionsLabel: string;
+  matchedPartnerVehicles: DeliveryVehicleType[];
+  enabled: boolean;
+  baseFarePaise: number;
+  baseDistanceKm: number;
+  perKmPaise: number;
+  minFarePaise: number;
+  gstPercent: number;
+  riderSharePercent: number;
+}
+
+export interface CarrierQuoteOption {
+  vehicleKey: CarrierVehicleOptionKey;
+  label: string;
+  subtitle: string;
+  capacityKg: number;
+  dimensionsLabel: string;
+  matchedPartnerVehicles: DeliveryVehicleType[];
+  distanceKm: number;
+  etaMinutes: number;
+  nearbyRidersCount: number;
+  nearestRiderKm?: number;
+  baseFarePaise: number;
+  distanceFarePaise: number;
+  gstPaise: number;
+  totalFarePaise: number;
+}
+
+export interface CarrierQuoteResponse {
+  distanceKm: number;
+  estimatedDurationMin: number;
+  vehicles: CarrierQuoteOption[];
+}
+
+export interface CarrierPricingSummary {
+  baseFarePaise: number;
+  distanceFarePaise: number;
+  gstPaise: number;
+  grandTotalPaise: number;
+  walletAmountPaidPaise: number;
+  gatewayAmountPaise: number;
+  riderPayoutPaise: number;
+}
+
+export interface CarrierStatusHistoryEntry {
+  status: CarrierOrderStatus;
+  changedBy: string;
+  changedAt: string;
+  note?: string;
+}
+
+export interface CarrierAssignedRiderSnapshot {
+  assignmentId?: string;
+  assignmentCode?: string;
+  partnerId?: string;
+  partnerName?: string;
+  partnerPhone?: string;
+  vehicleType?: DeliveryVehicleType;
+  vehicleNumber?: string;
+  assignmentStatus?: DeliveryAssignmentStatus;
+  lastKnownLocation?: DeliveryGeoPoint;
+  assignedAt?: string;
+  acceptedAt?: string;
+  arrivedPickupAt?: string;
+  pickedUpAt?: string;
+  arrivedCustomerAt?: string;
+  deliveredAt?: string;
+  podPhotoUrl?: string;
+  podSignatureUrl?: string;
+  podRecipientName?: string;
+  podNotes?: string;
+}
+
+export interface CarrierOrder {
+  id: string;
+  bookingCode: string;
+  userId: string;
+  customerEmail: string;
+  customerName: string;
+  customerPhone: string;
+  vehicleKey: CarrierVehicleOptionKey;
+  vehicleLabel: string;
+  matchedPartnerVehicles: DeliveryVehicleType[];
+  pickupLocation: DeliveryStopLocation;
+  dropLocation: DeliveryStopLocation;
+  packageInfo: CarrierPackageInfo;
+  distanceKm: number;
+  estimatedDurationMin: number;
+  pricing: CarrierPricingSummary;
+  paymentStatus: PaymentStatus;
+  paymentMethod: string;
+  paymentReference?: string;
+  gatewayOrderId?: string;
+  status: CarrierOrderStatus;
+  pickupOtp?: string;
+  pickupOtpVerified: boolean;
+  pickupOtpVerifiedAt?: string;
+  deliveryOtpVerified: boolean;
+  deliveryOtpVerifiedPhone?: string;
+  deliveryDetails?: CarrierAssignedRiderSnapshot;
+  trackingHistory: DeliveryTrackingEvent[];
+  statusHistory: CarrierStatusHistoryEntry[];
+  cancellationReason?: string;
+  cancelledBy?: string;
+  cancelledAt?: string;
+  deliveredAt?: string;
+  createdAt: string;
+  updatedAt: string;
 }

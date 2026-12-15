@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { getApplicablePrice } from '@ornate/pricing-utils';
 import type { PublicProduct, SearchResult, SearchSuggestion } from '@ornate/types';
 import { createLogger } from '@ornate/logger';
+import { getPublicProductVisibilityFilter } from '../utils/visibility.js';
 
 const log = createLogger('search-controller');
 
@@ -27,53 +28,50 @@ export async function searchProducts(req: Request, res: Response, next: NextFunc
     const page = Math.max(1, Number(req.query.page || 1));
     const limit = Math.min(100, Math.max(1, Number(req.query.limit || 12)));
 
-    const filter: Record<string, any> = {
-      status: 'active',
-      isPublished: true,
-    };
+    const visibilityFilter = await getPublicProductVisibilityFilter();
+    const andClauses: Record<string, any>[] = [visibilityFilter];
 
     if (q) {
-      filter.$or = [
-        { name: { $regex: q, $options: 'i' } },
-        { shortDescription: { $regex: q, $options: 'i' } },
-        { brand: { $regex: q, $options: 'i' } },
-        { sku: { $regex: q, $options: 'i' } },
-      ];
+      andClauses.push({
+        $or: [
+          { name: { $regex: q, $options: 'i' } },
+          { shortDescription: { $regex: q, $options: 'i' } },
+          { brand: { $regex: q, $options: 'i' } },
+          { sku: { $regex: q, $options: 'i' } },
+        ],
+      });
     }
 
     if (brand) {
-      filter.brand = { $regex: `^${brand}$`, $options: 'i' };
+      andClauses.push({ brand: { $regex: `^${brand}$`, $options: 'i' } });
     }
 
     if (inStock) {
-      filter.stock = { $gt: 0 };
+      andClauses.push({ stock: { $gt: 0 } });
     }
 
     if (minPrice !== undefined || maxPrice !== undefined) {
-      filter['pricing.sellingPrice'] = {};
-      if (minPrice !== undefined) filter['pricing.sellingPrice'].$gte = minPrice;
-      if (maxPrice !== undefined) filter['pricing.sellingPrice'].$lte = maxPrice;
+      const priceRange: Record<string, number> = {};
+      if (minPrice !== undefined) priceRange.$gte = minPrice;
+      if (maxPrice !== undefined) priceRange.$lte = maxPrice;
+      andClauses.push({ 'pricing.sellingPrice': priceRange });
     }
 
     // Category / Subcategory resolution if slug passed
     if (category) {
       const cat = await getCategoryModel().findOne({ slug: category });
       if (cat) {
-        const catCondition = {
+        andClauses.push({
           $or: [
             { category: cat._id },
             { subcategory: cat._id },
             { subcategoryId: cat._id.toString() },
           ],
-        };
-        if (filter.$or) {
-          filter.$and = [{ $or: filter.$or }, catCondition];
-          delete filter.$or;
-        } else {
-          filter.$or = catCondition.$or;
-        }
+        });
       }
     }
+
+    const filter: Record<string, any> = andClauses.length === 1 ? andClauses[0] : { $and: andClauses };
 
     const sortOption: Record<string, 1 | -1> = {};
     if (sort === 'price_asc') {
@@ -157,10 +155,11 @@ export async function getSuggestions(req: Request, res: Response, next: NextFunc
       return;
     }
 
+    const visibilityFilter = await getPublicProductVisibilityFilter();
     const [products, categories] = await Promise.all([
       getProductModel()
         .find(
-          { name: { $regex: q, $options: 'i' }, status: 'active', isPublished: true },
+          { $and: [{ name: { $regex: q, $options: 'i' } }, visibilityFilter] },
           { projection: { name: 1, slug: 1, images: { $slice: 1 } } },
         )
         .limit(5)

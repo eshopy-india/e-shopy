@@ -464,7 +464,7 @@ export default function ActiveDeliveryPage() {
                   noWrap
                   sx={{ fontWeight: 800, color: '#C2410C', fontSize: '0.69rem', letterSpacing: '0.04em' }}
                 >
-                  STEP 1 • PICKUP FROM STORE
+                  {assignment.taskType === 'carrier' ? 'STEP 1 • PICKUP FROM SENDER' : 'STEP 1 • PICKUP FROM STORE'}
                 </Typography>
               </Stack>
 
@@ -513,7 +513,7 @@ export default function ActiveDeliveryPage() {
                     '&:hover': { borderColor: '#EA580C', bgcolor: '#FFF7ED' },
                   }}
                 >
-                  Call Store
+                  {assignment.taskType === 'carrier' ? 'Call Sender' : 'Call Store'}
                 </Button>
               </Stack>
             </Stack>
@@ -585,8 +585,35 @@ export default function ActiveDeliveryPage() {
                   {assignment.pickupOtp}
                 </Typography>
                 <Typography variant="caption" sx={{ color: '#1E3A8A', display: 'block', lineHeight: 1.35 }}>
-                  Tell this 4-digit code to the seller at pickup. Seller must confirm it before handing over the parcel.
+                  {assignment.taskType === 'carrier'
+                    ? 'Tell this 4-digit code to the sender at pickup. Sender must confirm handover in E-Shopy Carrier.'
+                    : 'Tell this 4-digit code to the seller at pickup. Seller must confirm it before handing over the parcel.'}
                 </Typography>
+              </Paper>
+            )}
+
+            {assignment.taskType === 'carrier' && assignment.carrierPackageInfo && (
+              <Paper
+                elevation={0}
+                sx={{
+                  mt: 1.2,
+                  p: 1.25,
+                  borderRadius: 2,
+                  bgcolor: '#FFFBEB',
+                  border: '1px solid #FDE68A',
+                }}
+              >
+                <Typography variant="caption" sx={{ fontWeight: 800, color: '#92400E', display: 'block', mb: 0.35 }}>
+                  CARRIER PARCEL DETAILS {assignment.carrierPackageInfo.isFragile ? '• FRAGILE' : ''}
+                </Typography>
+                <Typography variant="body2" sx={{ fontWeight: 700, color: '#0F172A', fontSize: '0.82rem' }}>
+                  {assignment.carrierPackageInfo.description} ({assignment.carrierPackageInfo.weightLabel})
+                </Typography>
+                {assignment.carrierPackageInfo.deliveryInstructions && (
+                  <Typography variant="caption" sx={{ color: '#78350F', display: 'block', mt: 0.35 }}>
+                    Instructions: {assignment.carrierPackageInfo.deliveryInstructions}
+                  </Typography>
+                )}
               </Paper>
             )}
 
@@ -604,7 +631,7 @@ export default function ActiveDeliveryPage() {
             >
               <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 0.75 }}>
                 <Typography sx={{ fontWeight: 800, fontSize: '0.82rem', color: '#0F172A' }}>
-                  Confirm products
+                  {assignment.taskType === 'carrier' ? 'Confirm parcel' : 'Confirm products'}
                 </Typography>
                 <Stack
                   direction="row"

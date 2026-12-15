@@ -21,10 +21,17 @@ import {
   CheckCircle as CheckCircleIcon,
   CurrencyRupee as RupeeIcon,
   Refresh as RefreshIcon,
+  Send as SendIcon,
   VerifiedUser as OtpIcon,
 } from '@mui/icons-material';
+import {
+  RecaptchaVerifier,
+  signInWithPhoneNumber,
+  type ConfirmationResult,
+} from 'firebase/auth';
 import type { DeliveryAssignment } from '@ornate/types';
 import api from '../../api/client';
+import { firebaseAuth, isFirebaseConfigured } from '../../lib/firebase';
 import { resolveVisibleReceiverName } from '../../utils/navigation';
 import { DELIVERY_FEATURE_FLAGS } from '../../config/featureFlags';
 import SignaturePad from './SignaturePad';
@@ -44,6 +51,11 @@ export default function ProofOfDeliveryDialog({
   onClose,
   onCompleted,
 }: ProofOfDeliveryDialogProps) {
+  const isCarrierFirebaseOtp = Boolean(
+    assignment.taskType === 'carrier' || assignment.firebaseOtpRequired,
+  );
+  const otpLength = isCarrierFirebaseOtp ? 6 : 4;
+
   const [otp, setOtp] = useState('');
   const [recipientName, setRecipientName] = useState(() => resolveVisibleReceiverName(assignment));
   const [notes, setNotes] = useState('');
@@ -57,7 +69,10 @@ export default function ProofOfDeliveryDialog({
   const [otpNotice, setOtpNotice] = useState<string | null>(null);
   const [otpFocused, setOtpFocused] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirmationResult, setConfirmationResult] = useState<ConfirmationResult | null>(null);
   const otpInputRef = useRef<HTMLInputElement | null>(null);
+  const recaptchaContainerRef = useRef<HTMLDivElement | null>(null);
+  const recaptchaVerifierRef = useRef<RecaptchaVerifier | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -78,7 +93,85 @@ export default function ProofOfDeliveryDialog({
     setCodCollected(!assignment.isCod);
     setOtpNotice(null);
     setResendCooldown(0);
+    setConfirmationResult(null);
   }, [assignment.id]);
+
+  useEffect(() => {
+    return () => {
+      if (recaptchaVerifierRef.current) {
+        try {
+          recaptchaVerifierRef.current.clear();
+        } catch {
+          // ignore
+        }
+        recaptchaVerifierRef.current = null;
+      }
+    };
+  }, []);
+
+  const formatReceiverE164 = (phone?: string): string | null => {
+    const digits = String(phone || '').replace(/\D/g, '');
+    if (digits.length === 10) return `+91${digits}`;
+    if (digits.length > 10 && digits.startsWith('91')) return `+${digits}`;
+    if (digits.length >= 10) return `+${digits}`;
+    return null;
+  };
+
+  const handleSendFirebaseReceiverOtp = async () => {
+    if (isResendingOtp || resendCooldown > 0) return;
+    if (!isFirebaseConfigured || !firebaseAuth) {
+      setError('Firebase is not configured. Check VITE_FIREBASE_* environment variables.');
+      return;
+    }
+    const e164Phone = formatReceiverE164(assignment.dropLocation?.phone);
+    if (!e164Phone) {
+      setError('Receiver phone number is invalid or not unlocked yet.');
+      return;
+    }
+
+    setIsResendingOtp(true);
+    setError(null);
+    setOtpNotice(null);
+    try {
+      if (recaptchaVerifierRef.current) {
+        try {
+          recaptchaVerifierRef.current.clear();
+        } catch {
+          // ignore
+        }
+        recaptchaVerifierRef.current = null;
+      }
+      if (!recaptchaContainerRef.current) {
+        throw new Error('Verification container not ready.');
+      }
+      const verifier = new RecaptchaVerifier(firebaseAuth, recaptchaContainerRef.current, {
+        size: 'invisible',
+      });
+      recaptchaVerifierRef.current = verifier;
+      const result = await signInWithPhoneNumber(firebaseAuth, e164Phone, verifier);
+      setConfirmationResult(result);
+      setOtp('');
+      setResendCooldown(30);
+      setOtpNotice(
+        `6-digit Firebase SMS OTP sent to receiver (${e164Phone}). Ask the receiver for the code.`,
+      );
+      setTimeout(() => otpInputRef.current?.focus(), 100);
+    } catch (err: unknown) {
+      const fbErr = err as { code?: string; message?: string };
+      const code = fbErr?.code || '';
+      if (code === 'auth/unauthorized-domain') {
+        setError(
+          'This domain is not authorized in Firebase Auth. Add this domain under Firebase Console → Authentication → Settings → Authorized domains.',
+        );
+      } else if (code === 'auth/too-many-requests') {
+        setError('Too many OTP attempts for this phone number. Please wait a minute and retry.');
+      } else {
+        setError(fbErr?.message || 'Failed to send Firebase OTP to receiver phone.');
+      }
+    } finally {
+      setIsResendingOtp(false);
+    }
+  };
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -157,8 +250,12 @@ export default function ProofOfDeliveryDialog({
     setError(null);
 
     const cleanOtp = otp.replace(/\D/g, '').trim();
-    if (cleanOtp.length < 4) {
-      setError('Enter the 4-digit delivery OTP shared by the customer.');
+    if (cleanOtp.length < otpLength) {
+      setError(
+        isCarrierFirebaseOtp
+          ? 'Enter the 6-digit Firebase SMS OTP received by the receiver.'
+          : 'Enter the 4-digit delivery OTP shared by the customer.',
+      );
       return;
     }
 
@@ -169,9 +266,33 @@ export default function ProofOfDeliveryDialog({
 
     setIsSubmitting(true);
     try {
+      let firebaseIdToken: string | undefined;
+      if (isCarrierFirebaseOtp) {
+        if (!confirmationResult) {
+          setError('Tap "Send OTP to Receiver" first to send the Firebase SMS code.');
+          setIsSubmitting(false);
+          return;
+        }
+        try {
+          const cred = await confirmationResult.confirm(cleanOtp);
+          firebaseIdToken = await cred.user.getIdToken();
+          await firebaseAuth?.signOut().catch(() => undefined);
+        } catch (fbErr: unknown) {
+          const errObj = fbErr as { code?: string; message?: string };
+          setError(
+            errObj?.code === 'auth/invalid-verification-code'
+              ? 'Incorrect 6-digit Firebase OTP. Ask the receiver to double-check the SMS.'
+              : errObj?.message || 'Firebase OTP verification failed.',
+          );
+          setIsSubmitting(false);
+          return;
+        }
+      }
+
       const fallbackName = resolveVisibleReceiverName(assignment) || undefined;
       const resp = await api.post(`/delivery/assignments/${assignment.id}/complete`, {
-        otp: cleanOtp,
+        otp: isCarrierFirebaseOtp ? undefined : cleanOtp,
+        firebaseIdToken,
         photoUrl,
         signatureDataUrl,
         recipientName: recipientName.trim() || fallbackName,
@@ -313,18 +434,20 @@ export default function ProofOfDeliveryDialog({
                     noWrap
                     sx={{ color: '#0F172A', fontWeight: 800, fontSize: '0.85rem' }}
                   >
-                    Customer Delivery OTP
+                    {isCarrierFirebaseOtp ? 'Receiver Firebase OTP' : 'Customer Delivery OTP'}
                   </Typography>
                 </Stack>
                 <Button
                   type="button"
                   size="small"
-                  variant="outlined"
+                  variant={isCarrierFirebaseOtp && !confirmationResult ? 'contained' : 'outlined'}
                   disabled={isResendingOtp || resendCooldown > 0 || isSubmitting}
-                  onClick={handleRegenerateOtp}
+                  onClick={isCarrierFirebaseOtp ? handleSendFirebaseReceiverOtp : handleRegenerateOtp}
                   startIcon={
                     isResendingOtp ? (
                       <CircularProgress size={12} color="inherit" />
+                    ) : isCarrierFirebaseOtp ? (
+                      <SendIcon sx={{ fontSize: '14px !important' }} />
                     ) : (
                       <RefreshIcon sx={{ fontSize: '14px !important' }} />
                     )
@@ -344,19 +467,25 @@ export default function ProofOfDeliveryDialog({
                     ? 'Sending...'
                     : resendCooldown > 0
                       ? `Resend ${resendCooldown}s`
-                      : 'Generate New OTP'}
+                      : isCarrierFirebaseOtp
+                        ? confirmationResult
+                          ? 'Resend Firebase OTP'
+                          : 'Send OTP to Receiver'
+                        : 'Generate New OTP'}
                 </Button>
               </Stack>
 
-              {/* 4-Slot Tactile OTP Pin Grid */}
+              <div ref={recaptchaContainerRef} />
+
+              {/* Tactile OTP Pin Grid (4 digits for Ecommerce, 6 digits for Carrier Firebase SMS) */}
               <Box
                 onClick={() => otpInputRef.current?.focus()}
                 sx={{
                   position: 'relative',
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-                  gap: 1.1,
-                  maxWidth: 268,
+                  gridTemplateColumns: `repeat(${otpLength}, minmax(0, 1fr))`,
+                  gap: isCarrierFirebaseOtp ? 0.75 : 1.1,
+                  maxWidth: isCarrierFirebaseOtp ? 320 : 268,
                   mx: 'auto',
                   cursor: 'text',
                 }}
@@ -366,12 +495,12 @@ export default function ProofOfDeliveryDialog({
                   type="tel"
                   inputMode="numeric"
                   autoComplete="one-time-code"
-                  aria-label="Customer 4-digit delivery OTP"
-                  maxLength={4}
+                  aria-label={isCarrierFirebaseOtp ? 'Receiver 6-digit Firebase OTP' : 'Customer 4-digit delivery OTP'}
+                  maxLength={otpLength}
                   value={otp}
                   onFocus={() => setOtpFocused(true)}
                   onBlur={() => setOtpFocused(false)}
-                  onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                  onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, otpLength))}
                   style={{
                     position: 'absolute',
                     inset: 0,
@@ -382,22 +511,22 @@ export default function ProofOfDeliveryDialog({
                     cursor: 'text',
                   }}
                 />
-                {[0, 1, 2, 3].map((slotIdx) => {
+                {Array.from({ length: otpLength }).map((_, slotIdx) => {
                   const digit = otp[slotIdx] || '';
                   const isCurrentSlot =
-                    otpFocused && (otp.length === slotIdx || (otp.length === 4 && slotIdx === 3));
-                  const isComplete = otp.length === 4;
+                    otpFocused && (otp.length === slotIdx || (otp.length === otpLength && slotIdx === otpLength - 1));
+                  const isComplete = otp.length === otpLength;
                   return (
                     <Box
                       key={slotIdx}
                       className="tnum"
                       sx={{
-                        height: 52,
+                        height: isCarrierFirebaseOtp ? 46 : 52,
                         borderRadius: 2,
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        fontSize: '1.45rem',
+                        fontSize: isCarrierFirebaseOtp ? '1.2rem' : '1.45rem',
                         fontWeight: 800,
                         color: digit ? '#0F172A' : '#CBD5E1',
                         bgcolor: isCurrentSlot ? '#FFF7ED' : '#FFFFFF',
@@ -428,7 +557,16 @@ export default function ProofOfDeliveryDialog({
                   lineHeight: 1.35,
                 }}
               >
-                Ask customer for their 4-digit code. Not received? Tap <strong>Generate New OTP</strong> to email &amp; WhatsApp a fresh code.
+                {isCarrierFirebaseOtp ? (
+                  <>
+                    Tap <strong>Send OTP to Receiver</strong> to send a 6-digit Firebase SMS to{' '}
+                    <strong>{assignment.dropLocation?.phone || 'receiver'}</strong>, then enter it above.
+                  </>
+                ) : (
+                  <>
+                    Ask customer for their 4-digit code. Not received? Tap <strong>Generate New OTP</strong> to email &amp; WhatsApp a fresh code.
+                  </>
+                )}
               </Typography>
             </Paper>
 

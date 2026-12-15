@@ -4,6 +4,7 @@ import { mongoose } from '@ornate/db';
 import { Seller, generateNextSellerId, getDefaultMaxStockLimit } from '../models/seller.model.js';
 import { lookupSellerReferralCode } from '../utils/referral.js';
 import { buildDateRangeCondition } from '../utils/date-filter.js';
+import { syncAllSubcategorySellerAssignments } from '../utils/sync-subcategory-sellers.js';
 import {
   signAccessToken,
   signRefreshToken,
@@ -591,6 +592,10 @@ export async function registerSeller(req: Request, res: Response): Promise<void>
     });
 
     await seller.save();
+
+    if (seller.isActive && seller.status === 'active') {
+      await syncAllSubcategorySellerAssignments(getCatalogDb());
+    }
 
     // 8. Auto-assign any pending unassigned stock in assigned subcategories to the new seller
     try {
@@ -1182,6 +1187,7 @@ export async function adminUpdateSeller(req: Request, res: Response): Promise<vo
     }
 
     await seller.save();
+    await syncAllSubcategorySellerAssignments(getCatalogDb());
     res.json({
       success: true,
       data: seller.toJSON(),
@@ -1227,6 +1233,7 @@ export async function adminUpdateSellerStatus(req: Request, res: Response): Prom
     }
 
     await seller.save();
+    await syncAllSubcategorySellerAssignments(getCatalogDb());
 
     res.json({
       success: true,
@@ -1254,6 +1261,8 @@ export async function adminDeleteSeller(req: Request, res: Response): Promise<vo
       });
       return;
     }
+
+    await syncAllSubcategorySellerAssignments(getCatalogDb());
 
     res.json({
       success: true,

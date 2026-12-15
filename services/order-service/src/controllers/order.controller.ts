@@ -2,7 +2,9 @@ import { Request, Response, NextFunction } from 'express';
 import mongoose from 'mongoose';
 import axios from 'axios';
 import { Order, IOrder } from '../models/order.model.js';
+import { CarrierOrder } from '../models/carrier-order.model.js';
 import { DeliveryAssignment, IDeliveryAssignment } from '../models/delivery-assignment.model.js';
+import { tryAutoAssignCarrierOrder } from '../services/carrier-dispatch.service.js';
 import { createLogger } from '@ornate/logger';
 import { distributeOrderCommissions } from '../utils/commission.js';
 import {
@@ -849,7 +851,65 @@ export async function confirmOrderPayment(req: Request, res: Response, next: Nex
     const { paymentStatus = 'paid', fulfilmentStatus = 'confirmed', note, paymentReference, paymentMethod } = req.body;
     const order = await Order.findOne(getOrderQuery(req.params.id));
     if (!order) {
-      res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Order not found.' } });
+      const carrierQuery = mongoose.Types.ObjectId.isValid(String(req.params.id))
+        ? { $or: [{ _id: new mongoose.Types.ObjectId(String(req.params.id)) }, { bookingCode: String(req.params.id) }] }
+        : { bookingCode: String(req.params.id) };
+      const carrierOrder = await CarrierOrder.findOne(carrierQuery);
+      if (!carrierOrder) {
+        res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Order not found.' } });
+        return;
+      }
+
+      if (!isPaymentStatus(paymentStatus)) {
+        res.status(422).json({
+          success: false,
+          error: { code: 'INVALID_STATUS', message: `Unknown payment status '${paymentStatus}'.` },
+        });
+        return;
+      }
+
+      if (carrierOrder.paymentStatus !== 'paid' && paymentStatus === 'paid') {
+        carrierOrder.paymentStatus = 'paid';
+        if (carrierOrder.status === 'payment_pending') {
+          carrierOrder.status = 'searching_rider';
+        }
+        if (paymentReference) carrierOrder.paymentReference = paymentReference;
+        if (paymentMethod) {
+          const hasWalletSplit = Boolean(
+            carrierOrder.pricing?.walletAmountPaidPaise > 0 ||
+              carrierOrder.paymentMethod?.includes('Wallet'),
+          );
+          carrierOrder.paymentMethod =
+            hasWalletSplit && !paymentMethod.includes('Wallet')
+              ? `${formatGatewayName(paymentMethod)} + Wallet`
+              : formatGatewayName(paymentMethod);
+        }
+        if (req.body.razorpayOrderId || req.body.gatewayOrderId) {
+          carrierOrder.gatewayOrderId = req.body.razorpayOrderId || req.body.gatewayOrderId;
+        }
+        const nowIso = new Date().toISOString();
+        carrierOrder.statusHistory.push({
+          status: carrierOrder.status,
+          changedBy: 'Payment Gateway',
+          changedAt: nowIso,
+          note: note || 'Carrier booking payment verified via Razorpay.',
+        });
+        carrierOrder.trackingHistory.push({
+          status: carrierOrder.status,
+          note: 'Payment verified. Searching for nearest available rider.',
+          changedBy: 'Payment Gateway',
+          timestamp: nowIso,
+        });
+        await carrierOrder.save();
+
+        await tryAutoAssignCarrierOrder(carrierOrder, {
+          actorLabel: 'Carrier Auto-Assign (Payment Confirmed)',
+        }).catch((err) => {
+          log.warn({ err, bookingCode: carrierOrder.bookingCode }, 'Non-blocking carrier auto-assign failed');
+        });
+      }
+
+      res.json({ success: true, data: carrierOrder });
       return;
     }
     if (!isPaymentStatus(paymentStatus)) {

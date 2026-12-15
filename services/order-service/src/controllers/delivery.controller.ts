@@ -1,6 +1,13 @@
 import { Request, Response, NextFunction } from 'express';
 import mongoose from 'mongoose';
 import { Order, IOrder } from '../models/order.model.js';
+import { CarrierOrder } from '../models/carrier-order.model.js';
+import {
+  getCarrierOrderQuery,
+  syncCarrierOrderFromAssignment,
+  tryAutoAssignCarrierOrder,
+} from '../services/carrier-dispatch.service.js';
+import { verifyFirebasePhoneIdToken } from '../domain/carrier-lifecycle.js';
 import {
   DeliveryAssignment,
   IDeliveryAssignment,
@@ -1073,20 +1080,34 @@ export async function acceptAssignedDelivery(
       timestamp: now.toISOString(),
     });
 
-    const [, order] = await Promise.all([
-      assignment.save(),
-      Order.findOne(getOrderQuery(assignment.orderId)),
-    ]);
+    const isCarrier = assignment.taskType === 'carrier';
+    if (isCarrier) {
+      await Promise.all([
+        assignment.save(),
+        syncCarrierOrderFromAssignment({
+          assignment,
+          nextAssignmentStatus: 'accepted',
+          actor: partner.partnerId,
+          note: `Accepted by ${partner.name} (${partner.partnerId})`,
+        }),
+        updatePartnerStats(String(partner._id), { availabilityStatus: 'on_delivery' }),
+      ]);
+    } else {
+      const [, order] = await Promise.all([
+        assignment.save(),
+        Order.findOne(getOrderQuery(assignment.orderId)),
+      ]);
 
-    await Promise.all([
-      order
-        ? (() => {
-            syncOrderDeliveryDetails(order, assignment);
-            return order.save();
-          })()
-        : Promise.resolve(),
-      updatePartnerStats(String(partner._id), { availabilityStatus: 'on_delivery' }),
-    ]);
+      await Promise.all([
+        order
+          ? (() => {
+              syncOrderDeliveryDetails(order, assignment);
+              return order.save();
+            })()
+          : Promise.resolve(),
+        updatePartnerStats(String(partner._id), { availabilityStatus: 'on_delivery' }),
+      ]);
+    }
 
     res.json({
       success: true,
@@ -1142,28 +1163,45 @@ export async function rejectAssignedDelivery(
       changedBy: partner.partnerId,
       timestamp: now.toISOString(),
     });
-    const [, order] = await Promise.all([
-      assignment.save(),
-      Order.findOne(getOrderQuery(assignment.orderId)),
-    ]);
-    if (order) {
-      order.deliveryDetails = undefined;
-      order.trackingNumber = undefined;
-      order.shippingProvider = undefined;
-      order.statusHistory.push({
-        status: order.fulfilmentStatus,
-        changedBy: partner.partnerId,
-        changedAt: now.toISOString(),
+    if (assignment.taskType === 'carrier') {
+      await assignment.save();
+      const carrierOrder = await syncCarrierOrderFromAssignment({
+        assignment,
+        nextAssignmentStatus: 'cancelled',
+        actor: partner.partnerId,
         note: `Delivery partner ${partner.partnerId} declined assignment: ${reason}`,
       });
-      await order.save();
+      if (carrierOrder) {
+        tryAutoAssignCarrierOrder(carrierOrder, {
+          actorLabel: 'Carrier Auto-Assign (Reassigned after Decline)',
+        }).catch((err) => {
+          log.warn({ err, bookingCode: carrierOrder.bookingCode }, 'Failed to cascade carrier auto-assign after rider decline');
+        });
+      }
+    } else {
+      const [, order] = await Promise.all([
+        assignment.save(),
+        Order.findOne(getOrderQuery(assignment.orderId)),
+      ]);
+      if (order) {
+        order.deliveryDetails = undefined;
+        order.trackingNumber = undefined;
+        order.shippingProvider = undefined;
+        order.statusHistory.push({
+          status: order.fulfilmentStatus,
+          changedBy: partner.partnerId,
+          changedAt: now.toISOString(),
+          note: `Delivery partner ${partner.partnerId} declined assignment: ${reason}`,
+        });
+        await order.save();
 
-      // If Auto-Assign is enabled, immediately cascade to the next nearest online rider
-      tryAutoAssignOrder(order, {
-        actorLabel: 'Auto-Assign (Reassigned after Decline)',
-      }).catch((err) => {
-        log.warn({ err, orderNumber: order.orderNumber }, 'Failed to cascade auto-assign after rider decline');
-      });
+        // If Auto-Assign is enabled, immediately cascade to the next nearest online rider
+        tryAutoAssignOrder(order, {
+          actorLabel: 'Auto-Assign (Reassigned after Decline)',
+        }).catch((err) => {
+          log.warn({ err, orderNumber: order.orderNumber }, 'Failed to cascade auto-assign after rider decline');
+        });
+      }
     }
 
     res.json({ success: true, message: 'Assignment declined and returned to dispatch.' });
@@ -1228,14 +1266,18 @@ export async function updateDeliveryProgress(
           success: false,
           error: {
             code: 'PICKUP_OTP_NOT_VERIFIED',
-            message: 'Share your 4-digit Pickup OTP with the seller and wait for handover confirmation first.',
+            message:
+              assignment.taskType === 'carrier'
+                ? 'Ask the sender to confirm your 4-digit Pickup OTP on E-Shopy Carrier before starting transit.'
+                : 'Share your 4-digit Pickup OTP with the seller and wait for handover confirmation first.',
           },
         });
         return;
       }
     }
 
-    const order = await Order.findOne(getOrderQuery(assignment.orderId));
+    const isCarrier = assignment.taskType === 'carrier';
+    const order = isCarrier ? null : await Order.findOne(getOrderQuery(assignment.orderId));
     if (order && (order.fulfilmentStatus === 'cancelled' || order.sellerAcceptanceStatus === 'rejected')) {
       res.status(409).json({
         success: false,
@@ -1245,6 +1287,21 @@ export async function updateDeliveryProgress(
         },
       });
       return;
+    }
+    if (isCarrier) {
+      const carrierCheck = await CarrierOrder.findOne(getCarrierOrderQuery(assignment.orderId))
+        .select('status')
+        .lean();
+      if (carrierCheck?.status === 'cancelled') {
+        res.status(409).json({
+          success: false,
+          error: {
+            code: 'ORDER_CANCELLED',
+            message: 'This carrier booking was cancelled.',
+          },
+        });
+        return;
+      }
     }
 
     if (status === 'failed' && !String(reason || note || '').trim()) {
@@ -1331,7 +1388,18 @@ export async function updateDeliveryProgress(
     await assignment.save();
 
     const followUpSaves: Promise<unknown>[] = [];
-    if (order) {
+    if (isCarrier) {
+      followUpSaves.push(
+        syncCarrierOrderFromAssignment({
+          assignment,
+          nextAssignmentStatus: status,
+          actor: `Delivery (${partner.partnerId})`,
+          note: String(note || reason || `Carrier update: ${status.replace('_', ' ')}`),
+          lat: typeof lat === 'number' ? lat : undefined,
+          lng: typeof lng === 'number' ? lng : undefined,
+        }),
+      );
+    } else if (order) {
       if ((status === 'picked_up' || status === 'in_transit') && canTransitionOrder(order.fulfilmentStatus, 'shipped')) {
         order.fulfilmentStatus = 'shipped';
         for (const it of order.items) {
@@ -1413,7 +1481,7 @@ export async function updateAssignmentLocation(
         partnerId: partner.partnerId,
       },
       { $set: { lastKnownLocation: point } },
-      { new: true, projection: { orderId: 1 } },
+      { new: true, projection: { orderId: 1, taskType: 1 } },
     ).lean();
 
     if (!assignment) {
@@ -1422,9 +1490,13 @@ export async function updateAssignmentLocation(
     }
 
     await Promise.all([
-      Order.updateOne(getOrderQuery(assignment.orderId), {
-        $set: { 'deliveryDetails.lastKnownLocation': point },
-      }),
+      assignment.taskType === 'carrier'
+        ? CarrierOrder.updateOne(getCarrierOrderQuery(assignment.orderId), {
+            $set: { 'deliveryDetails.lastKnownLocation': point },
+          })
+        : Order.updateOne(getOrderQuery(assignment.orderId), {
+            $set: { 'deliveryDetails.lastKnownLocation': point },
+          }),
       updatePartnerStats(String(partner._id), { currentLocation: point }),
     ]);
 
@@ -1447,7 +1519,7 @@ export async function completeDeliveryWithPod(
     const partner = await requireActiveDeliveryPartner(req, res);
     if (!partner) return;
 
-    const { otp, photoUrl, signatureDataUrl, recipientName, notes, codCollected, codCollectedPaise, lat, lng } =
+    const { otp, firebaseIdToken, photoUrl, signatureDataUrl, recipientName, notes, codCollected, codCollectedPaise, lat, lng } =
       req.body || {};
 
     const assignment = await DeliveryAssignment.findOne({
@@ -1510,17 +1582,38 @@ export async function completeDeliveryWithPod(
       return;
     }
 
-    const submittedOtp = String(otp ?? '').replace(/\D/g, '').trim();
-    const expectedOtp = String(assignment.deliveryOtp ?? '').replace(/\D/g, '').trim();
-    if (!submittedOtp || submittedOtp !== expectedOtp) {
-      res.status(400).json({
-        success: false,
-        error: {
-          code: 'INVALID_OTP',
-          message: 'Incorrect 4-digit delivery verification OTP from customer.',
-        },
-      });
-      return;
+    let verifiedFirebasePhone: string | undefined;
+    if (assignment.taskType === 'carrier' || assignment.firebaseOtpRequired) {
+      const fbVerify = await verifyFirebasePhoneIdToken(
+        String(firebaseIdToken || ''),
+        assignment.dropLocation?.phone,
+      );
+      if (!fbVerify.ok) {
+        res.status(400).json({
+          success: false,
+          error: {
+            code: fbVerify.code || 'INVALID_FIREBASE_OTP',
+            message: fbVerify.message || 'Receiver Firebase OTP verification failed.',
+          },
+        });
+        return;
+      }
+      assignment.firebaseVerifiedUid = fbVerify.uid;
+      assignment.firebaseVerifiedPhone = fbVerify.phoneNumber;
+      verifiedFirebasePhone = fbVerify.phoneNumber;
+    } else {
+      const submittedOtp = String(otp ?? '').replace(/\D/g, '').trim();
+      const expectedOtp = String(assignment.deliveryOtp ?? '').replace(/\D/g, '').trim();
+      if (!submittedOtp || submittedOtp !== expectedOtp) {
+        res.status(400).json({
+          success: false,
+          error: {
+            code: 'INVALID_OTP',
+            message: 'Incorrect 4-digit delivery verification OTP from customer.',
+          },
+        });
+        return;
+      }
     }
 
     let finalCodCollected = 0;
@@ -1574,56 +1667,76 @@ export async function completeDeliveryWithPod(
       timestamp: now.toISOString(),
     });
 
-    const [, order] = await Promise.all([
-      assignment.save(),
-      Order.findOne(getOrderQuery(assignment.orderId)),
-    ]);
-    if (order) {
-      const wasPaid = order.paymentStatus === 'paid';
-      if (canTransitionOrder(order.fulfilmentStatus, 'delivered')) {
-        order.fulfilmentStatus = 'delivered';
-      }
-      for (const it of order.items) {
-        if (it.itemStatus !== 'cancelled') {
-          it.itemStatus = 'delivered';
-          it.deliveredAt = now.toISOString();
-        }
-      }
-      if (assignment.isCod && finalCodCollected > 0 && order.paymentStatus !== 'paid') {
-        order.paymentStatus = 'paid';
-        order.paymentMethod = order.pricing?.walletAmountPaid
-          ? 'COD + Wallet (Collected by Partner)'
-          : 'COD (Collected by Partner)';
-        order.paymentReference = assignment.assignmentCode;
-      }
-
-      syncOrderDeliveryDetails(order, assignment);
-      order.statusHistory.push({
-        status: 'delivered',
-        changedBy: `Delivery (${partner.partnerId})`,
-        changedAt: now.toISOString(),
-        note: `Order delivered with OTP verification by ${partner.name} (${partner.partnerId}).`,
-      });
+    if (assignment.taskType === 'carrier') {
       await Promise.all([
-        order.save(),
+        assignment.save(),
+        syncCarrierOrderFromAssignment({
+          assignment,
+          nextAssignmentStatus: 'delivered',
+          actor: `Delivery (${partner.partnerId})`,
+          note: `Carrier parcel delivered to ${assignment.podRecipientName || 'Receiver'} (Firebase Phone OTP Verified${verifiedFirebasePhone ? ` · ${verifiedFirebasePhone}` : ''})`,
+          lat: typeof lat === 'number' ? lat : undefined,
+          lng: typeof lng === 'number' ? lng : undefined,
+          verifiedPhone: verifiedFirebasePhone,
+        }),
         syncPartnerAvailabilityAfterTaskEnd(partner.partnerId, String(partner._id), {
           totalDeliveries: 1,
           totalEarningsPaise: assignment.payoutPaise + assignment.tipPaise,
-          cashInHandPaise: finalCodCollected,
+          cashInHandPaise: 0,
         }),
       ]);
+    } else {
+      const [, order] = await Promise.all([
+        assignment.save(),
+        Order.findOne(getOrderQuery(assignment.orderId)),
+      ]);
+      if (order) {
+        const wasPaid = order.paymentStatus === 'paid';
+        if (canTransitionOrder(order.fulfilmentStatus, 'delivered')) {
+          order.fulfilmentStatus = 'delivered';
+        }
+        for (const it of order.items) {
+          if (it.itemStatus !== 'cancelled') {
+            it.itemStatus = 'delivered';
+            it.deliveredAt = now.toISOString();
+          }
+        }
+        if (assignment.isCod && finalCodCollected > 0 && order.paymentStatus !== 'paid') {
+          order.paymentStatus = 'paid';
+          order.paymentMethod = order.pricing?.walletAmountPaid
+            ? 'COD + Wallet (Collected by Partner)'
+            : 'COD (Collected by Partner)';
+          order.paymentReference = assignment.assignmentCode;
+        }
 
-      if (!wasPaid && order.paymentStatus === 'paid') {
-        await distributeOrderCommissions(order).catch((err) => {
-          log.error({ err, orderId: order._id, orderNumber: order.orderNumber }, 'Failed to distribute commission on COD delivery payment');
+        syncOrderDeliveryDetails(order, assignment);
+        order.statusHistory.push({
+          status: 'delivered',
+          changedBy: `Delivery (${partner.partnerId})`,
+          changedAt: now.toISOString(),
+          note: `Order delivered with OTP verification by ${partner.name} (${partner.partnerId}).`,
+        });
+        await Promise.all([
+          order.save(),
+          syncPartnerAvailabilityAfterTaskEnd(partner.partnerId, String(partner._id), {
+            totalDeliveries: 1,
+            totalEarningsPaise: assignment.payoutPaise + assignment.tipPaise,
+            cashInHandPaise: finalCodCollected,
+          }),
+        ]);
+
+        if (!wasPaid && order.paymentStatus === 'paid') {
+          await distributeOrderCommissions(order).catch((err) => {
+            log.error({ err, orderId: order._id, orderNumber: order.orderNumber }, 'Failed to distribute commission on COD delivery payment');
+          });
+        }
+      } else {
+        await syncPartnerAvailabilityAfterTaskEnd(partner.partnerId, String(partner._id), {
+          totalDeliveries: 1,
+          totalEarningsPaise: assignment.payoutPaise + assignment.tipPaise,
+          cashInHandPaise: finalCodCollected,
         });
       }
-    } else {
-      await syncPartnerAvailabilityAfterTaskEnd(partner.partnerId, String(partner._id), {
-        totalDeliveries: 1,
-        totalEarningsPaise: assignment.payoutPaise + assignment.tipPaise,
-        cashInHandPaise: finalCodCollected,
-      });
     }
 
     res.json({

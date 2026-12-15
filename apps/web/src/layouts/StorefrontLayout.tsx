@@ -19,6 +19,7 @@ import {
   FmdGood as LocationIcon,
   ChevronRight as ChevronRightIcon,
   Inventory2 as OrdersIcon,
+  LocalShipping as CarrierIcon,
   Logout as LogoutIcon,
   AccountBalanceWalletOutlined as WalletIcon,
   Login as LoginIcon,
@@ -810,6 +811,22 @@ export default function StorefrontLayout() {
                 <ListItemText
                   primary="My Orders"
                   primaryTypographyProps={{ fontSize: '0.9rem', fontWeight: 600, color: isLight ? '#172B30' : 'white' }}
+                />
+                <ChevronRightIcon sx={{ color: '#9CA3AF', fontSize: 18 }} />
+              </ListItemButton>
+            </ListItem>
+
+            <ListItem disablePadding sx={{ mt: 0.5 }}>
+              <ListItemButton
+                component={RouterLink}
+                to="/carrier"
+                onClick={() => setDrawerOpen(false)}
+                sx={{ borderRadius: 2, py: 1 }}
+              >
+                <CarrierIcon sx={{ color: '#FF7900', mr: 1.5, fontSize: 20 }} />
+                <ListItemText
+                  primary="E-Shopy Carrier"
+                  primaryTypographyProps={{ fontSize: '0.9rem', fontWeight: 700, color: isLight ? '#172B30' : 'white' }}
                 />
                 <ChevronRightIcon sx={{ color: '#9CA3AF', fontSize: 18 }} />
               </ListItemButton>

@@ -10,6 +10,7 @@ import { createLogger } from '@ornate/logger';
 import orderRoutes from './routes/order.routes.js';
 import cartRoutes from './routes/cart.routes.js';
 import deliveryRoutes from './routes/delivery.routes.js';
+import carrierRoutes from './routes/carrier.routes.js';
 import { Coupon } from './models/coupon.model.js';
 import {
   createCheckoutOrder,
@@ -195,6 +196,8 @@ app.post('/api/v1/orders/webhook/shadowfax', shadowfaxWebhook);
 // Mounted paths
 app.use('/api/v1', deliveryRoutes);
 app.use(deliveryRoutes);
+app.use('/api/v1', carrierRoutes);
+app.use(carrierRoutes);
 app.use('/api/v1', orderRoutes);
 app.use('/api/v1/cart', cartRoutes);
 app.use('/cart', cartRoutes);

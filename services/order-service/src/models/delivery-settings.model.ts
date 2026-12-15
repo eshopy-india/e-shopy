@@ -1,12 +1,14 @@
 import mongoose, { Schema, Document } from 'mongoose';
-import type { DeliveryPayoutRulesConfig } from '@ornate/types';
+import type { CarrierVehicleOptionKey, CarrierVehicleRateConfig, DeliveryPayoutRulesConfig } from '@ornate/types';
 import { mergeDeliveryPayoutRules } from '../domain/delivery-lifecycle.js';
+import { mergeCarrierRates } from '../domain/carrier-lifecycle.js';
 
 export interface IDeliverySettings extends Document {
   key: string;
   autoAssignEnabled: boolean;
   maxAutoAssignRadiusKm: number;
   payoutRules?: DeliveryPayoutRulesConfig;
+  carrierRates?: Partial<Record<CarrierVehicleOptionKey, CarrierVehicleRateConfig>>;
   updatedBy?: string;
   createdAt: Date;
   updatedAt: Date;
@@ -18,6 +20,7 @@ const deliverySettingsSchema = new Schema<IDeliverySettings>(
     autoAssignEnabled: { type: Boolean, default: false },
     maxAutoAssignRadiusKm: { type: Number, default: 25, min: 1, max: 500 },
     payoutRules: { type: Schema.Types.Mixed, default: undefined },
+    carrierRates: { type: Schema.Types.Mixed, default: undefined },
     updatedBy: { type: String },
   },
   {
@@ -36,6 +39,7 @@ export async function getDeliverySettings(): Promise<{
   autoAssignEnabled: boolean;
   maxAutoAssignRadiusKm: number;
   payoutRules: DeliveryPayoutRulesConfig;
+  carrierRates: Record<CarrierVehicleOptionKey, CarrierVehicleRateConfig>;
   updatedBy?: string;
   updatedAt?: string;
 }> {
@@ -45,12 +49,14 @@ export async function getDeliverySettings(): Promise<{
       autoAssignEnabled: false,
       maxAutoAssignRadiusKm: 25,
       payoutRules: mergeDeliveryPayoutRules(null),
+      carrierRates: mergeCarrierRates(null),
     };
   }
   return {
     autoAssignEnabled: Boolean(doc.autoAssignEnabled),
     maxAutoAssignRadiusKm: Number(doc.maxAutoAssignRadiusKm || 25),
     payoutRules: mergeDeliveryPayoutRules(doc.payoutRules),
+    carrierRates: mergeCarrierRates(doc.carrierRates),
     updatedBy: doc.updatedBy,
     updatedAt: doc.updatedAt instanceof Date ? doc.updatedAt.toISOString() : undefined,
   };
@@ -60,6 +66,7 @@ export async function updateDeliverySettings(updates: {
   autoAssignEnabled?: boolean;
   maxAutoAssignRadiusKm?: number;
   payoutRules?: Partial<DeliveryPayoutRulesConfig>;
+  carrierRates?: Partial<Record<CarrierVehicleOptionKey, Partial<CarrierVehicleRateConfig>>>;
   updatedBy?: string;
 }) {
   const setFields: Record<string, unknown> = {};
@@ -93,6 +100,20 @@ export async function updateDeliverySettings(updates: {
       },
     });
   }
+  if (updates.carrierRates && typeof updates.carrierRates === 'object') {
+    const existing = await DeliverySettings.findOne({ key: 'global' }).select('carrierRates').lean();
+    const baseCarrier = mergeCarrierRates(existing?.carrierRates);
+    const nextCarrier: Partial<Record<CarrierVehicleOptionKey, CarrierVehicleRateConfig>> = {
+      ...baseCarrier,
+    };
+    for (const [k, v] of Object.entries(updates.carrierRates)) {
+      const key = k as CarrierVehicleOptionKey;
+      if (baseCarrier[key] && v && typeof v === 'object') {
+        nextCarrier[key] = { ...baseCarrier[key], ...v };
+      }
+    }
+    setFields.carrierRates = mergeCarrierRates(nextCarrier);
+  }
   if (updates.updatedBy) {
     setFields.updatedBy = updates.updatedBy;
   }
@@ -107,6 +128,7 @@ export async function updateDeliverySettings(updates: {
     autoAssignEnabled: Boolean(doc?.autoAssignEnabled),
     maxAutoAssignRadiusKm: Number(doc?.maxAutoAssignRadiusKm || 25),
     payoutRules: mergeDeliveryPayoutRules(doc?.payoutRules),
+    carrierRates: mergeCarrierRates(doc?.carrierRates),
     updatedBy: doc?.updatedBy,
     updatedAt: doc?.updatedAt instanceof Date ? doc.updatedAt.toISOString() : undefined,
   };

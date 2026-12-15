@@ -39,6 +39,7 @@ import {
 import {
   ShoppingServiceIcon,
   DeliveryServiceIcon,
+  CarrierServiceIcon,
   FlightServiceIcon,
   HotelServiceIcon,
   TaxiServiceIcon,
@@ -88,6 +89,12 @@ const SERVICES: ServiceItem[] = [
     name: "E-Shopy Rider",
     IconComponent: DeliveryServiceIcon,
     tintColor: "rgba(16, 185, 129, 0.08)",
+  },
+  {
+    id: "carrier",
+    name: "E-Shopy Carrier",
+    IconComponent: CarrierServiceIcon,
+    tintColor: "rgba(255, 121, 0, 0.1)",
   },
   {
     id: "flight",
@@ -428,6 +435,11 @@ export default function MobileSplitStorefront({
   const handleServiceClick = (service: ServiceItem) => {
     if (service.id === "delivery") {
       navigate("/delivery");
+      return;
+    }
+
+    if (service.id === "carrier") {
+      navigate("/carrier");
       return;
     }
 

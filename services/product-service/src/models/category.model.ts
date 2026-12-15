@@ -1,5 +1,11 @@
 import mongoose, { Schema, Document } from 'mongoose';
 
+export interface IAssignedSellerSummary {
+  sellerId: string;
+  storeId?: string;
+  name: string;
+}
+
 export interface ICategory extends Document {
   name: string;
   slug: string;
@@ -9,11 +15,22 @@ export interface ICategory extends Document {
   ancestors: Array<{ id: string; name: string; slug: string }>;
   order: number;
   isActive: boolean;
+  isSellerAssigned: boolean;
+  assignedSellers: IAssignedSellerSummary[];
   seoTitle?: string;
   seoDescription?: string;
   createdAt: Date;
   updatedAt: Date;
 }
+
+const assignedSellerSchema = new Schema<IAssignedSellerSummary>(
+  {
+    sellerId: { type: String, required: true },
+    storeId: { type: String },
+    name: { type: String, required: true },
+  },
+  { _id: false },
+);
 
 const categorySchema = new Schema<ICategory>(
   {
@@ -31,6 +48,8 @@ const categorySchema = new Schema<ICategory>(
     ],
     order: { type: Number, default: 0, index: true },
     isActive: { type: Boolean, default: true, index: true },
+    isSellerAssigned: { type: Boolean, default: false, index: true },
+    assignedSellers: { type: [assignedSellerSchema], default: [] },
     seoTitle: { type: String },
     seoDescription: { type: String },
   },

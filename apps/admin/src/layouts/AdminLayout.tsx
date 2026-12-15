@@ -22,6 +22,7 @@ import {
   Storefront as StorefrontIcon,
   SupportAgent as SupportIcon,
   TwoWheeler as DeliveryIcon,
+  LocalShipping as CarrierIcon,
   AccountBalanceWallet as PayoutIcon,
   Shield as PrivacyIcon,
   Menu as MenuIcon,
@@ -41,6 +42,7 @@ const NAV_ITEMS = [
   { text: 'Categories', path: '/categories', icon: <CategoriesIcon /> },
   { text: 'Partner Sellers', path: '/sellers', icon: <StorefrontIcon /> },
   { text: 'Delivery Partners', path: '/delivery-partners', icon: <DeliveryIcon /> },
+  { text: 'Eshopy Carrier', path: '/carrier-orders', icon: <CarrierIcon /> },
   { text: 'Rider Payouts', path: '/rider-withdrawals', icon: <PayoutIcon /> },
   { text: 'Rider Support', path: '/rider-support', icon: <SupportIcon /> },
   // { text: 'Rider APK Link', path: '/rider-apk', icon: <AndroidIcon /> },
@@ -86,6 +88,17 @@ export default function AdminLayout() {
     },
     enabled: canViewRiderPayouts,
     refetchInterval: 45_000,
+    retry: false,
+  });
+
+  const { data: searchingCarrierCount = 0 } = useQuery<number>({
+    queryKey: ['admin-carrier-searching-count'],
+    queryFn: async () => {
+      const resp = await api.get('/admin/carrier/orders?status=searching_rider&limit=10');
+      return Number(resp.data?.data?.summary?.searchingRider || 0);
+    },
+    enabled: canViewRiderSupport,
+    refetchInterval: 30_000,
     retry: false,
   });
 
@@ -154,6 +167,10 @@ export default function AdminLayout() {
                     </Badge>
                   ) : item.path === '/rider-withdrawals' ? (
                     <Badge color="warning" badgeContent={pendingRiderPayouts} invisible={!pendingRiderPayouts}>
+                      {item.icon}
+                    </Badge>
+                  ) : item.path === '/carrier-orders' ? (
+                    <Badge color="warning" badgeContent={searchingCarrierCount} invisible={!searchingCarrierCount}>
                       {item.icon}
                     </Badge>
                   ) : (

@@ -680,18 +680,43 @@ export default function CategoriesPage() {
                                       <Typography variant="body2" sx={{ fontWeight: 700, color: '#1E293B' }}>
                                         {sub.name}
                                       </Typography>
-                                      <Chip
-                                        label="Subcategory"
-                                        size="small"
-                                        sx={{
-                                          height: 16,
-                                          fontSize: '0.6rem',
-                                          fontWeight: 800,
-                                          bgcolor: '#EEF2FF',
-                                          color: '#4F46E5',
-                                          mt: 0.25,
-                                        }}
-                                      />
+                                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mt: 0.25, flexWrap: 'wrap' }}>
+                                        <Chip
+                                          label="Subcategory"
+                                          size="small"
+                                          sx={{
+                                            height: 16,
+                                            fontSize: '0.6rem',
+                                            fontWeight: 800,
+                                            bgcolor: '#EEF2FF',
+                                            color: '#4F46E5',
+                                          }}
+                                        />
+                                        <Tooltip
+                                          title={
+                                            sub.isSellerAssigned && sub.assignedSellers?.length
+                                              ? `Assigned sellers: ${sub.assignedSellers.map((s) => s.name).join(', ')}`
+                                              : 'No active seller assigned — products in this subcategory are hidden from users'
+                                          }
+                                        >
+                                          <Chip
+                                            label={
+                                              sub.isSellerAssigned
+                                                ? `Seller Assigned (${sub.assignedSellers?.length || 1})`
+                                                : 'No Seller Assigned'
+                                            }
+                                            size="small"
+                                            sx={{
+                                              height: 16,
+                                              fontSize: '0.6rem',
+                                              fontWeight: 800,
+                                              bgcolor: sub.isSellerAssigned ? '#ECFDF5' : '#FEF2F2',
+                                              color: sub.isSellerAssigned ? '#047857' : '#B91C1C',
+                                              border: sub.isSellerAssigned ? '1px solid #A7F3D0' : '1px solid #FECACA',
+                                            }}
+                                          />
+                                        </Tooltip>
+                                      </Box>
                                     </Box>
                                   </Box>
                                 </TableCell>
@@ -876,7 +901,33 @@ export default function CategoriesPage() {
                             <Typography variant="body2" sx={{ fontWeight: 800, color: '#0F172A' }}>
                               {sub.name}
                             </Typography>
-                            <Chip label="Subcategory" size="small" sx={{ height: 18, fontSize: '0.62rem', fontWeight: 800, bgcolor: '#EEF2FF', color: '#4F46E5', mt: 0.25 }} />
+                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mt: 0.25, flexWrap: 'wrap' }}>
+                              <Chip label="Subcategory" size="small" sx={{ height: 18, fontSize: '0.62rem', fontWeight: 800, bgcolor: '#EEF2FF', color: '#4F46E5' }} />
+                              <Tooltip
+                                title={
+                                  sub.isSellerAssigned && sub.assignedSellers?.length
+                                    ? `Assigned sellers: ${sub.assignedSellers.map((s) => s.name).join(', ')}`
+                                    : 'No active seller assigned — products in this subcategory are hidden from users'
+                                }
+                              >
+                                <Chip
+                                  label={
+                                    sub.isSellerAssigned
+                                      ? `Seller Assigned (${sub.assignedSellers?.length || 1})`
+                                      : 'No Seller Assigned'
+                                  }
+                                  size="small"
+                                  sx={{
+                                    height: 18,
+                                    fontSize: '0.62rem',
+                                    fontWeight: 800,
+                                    bgcolor: sub.isSellerAssigned ? '#ECFDF5' : '#FEF2F2',
+                                    color: sub.isSellerAssigned ? '#047857' : '#B91C1C',
+                                    border: sub.isSellerAssigned ? '1px solid #A7F3D0' : '1px solid #FECACA',
+                                  }}
+                                />
+                              </Tooltip>
+                            </Box>
                           </Box>
                         </Box>
                       </TableCell>

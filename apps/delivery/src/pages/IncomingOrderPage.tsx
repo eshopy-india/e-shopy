@@ -305,10 +305,10 @@ export default function IncomingOrderPage() {
             </Box>
             <Box>
               <Typography variant="caption" sx={{ color: '#FDBA74', fontWeight: 800, fontSize: '0.67rem', letterSpacing: '0.06em' }}>
-                INCOMING DELIVERY ORDER
+                {assignment.taskType === 'carrier' ? 'INCOMING CARRIER TRIP' : 'INCOMING DELIVERY ORDER'}
               </Typography>
               <Typography className="tnum" sx={{ fontWeight: 800, fontSize: '1.08rem', color: '#FFFFFF', lineHeight: 1.2 }}>
-                Order #{assignment.orderNumber}
+                {assignment.taskType === 'carrier' ? `Carrier #${assignment.orderNumber}` : `Order #${assignment.orderNumber}`}
               </Typography>
             </Box>
           </Stack>
@@ -433,7 +433,7 @@ export default function IncomingOrderPage() {
           <Stack direction="row" spacing={0.75} alignItems="center">
             <PickupIcon sx={{ color: '#EA580C', fontSize: 16 }} />
             <Typography variant="caption" sx={{ fontWeight: 800, color: '#C2410C', fontSize: '0.69rem', letterSpacing: '0.04em' }}>
-              PICKUP FROM STORE
+              {assignment.taskType === 'carrier' ? 'PICKUP FROM SENDER' : 'PICKUP FROM STORE'}
             </Typography>
           </Stack>
           <Typography sx={{ fontWeight: 800, fontSize: '1.12rem', color: '#0F172A', lineHeight: 1.2, mt: 0.65, mb: 0.35 }}>

@@ -1,5 +1,6 @@
 import mongoose, { Schema, Document } from 'mongoose';
 import type {
+  CarrierPackageInfo,
   DeliveryAssignmentStatus,
   DeliveryGeoPoint,
   DeliveryPayoutBreakdown,
@@ -18,6 +19,7 @@ import {
 
 export interface IDeliveryAssignment extends Document {
   assignmentCode: string;
+  taskType: 'ecommerce' | 'carrier';
   orderId: string;
   orderNumber: string;
   partnerId: string;
@@ -47,6 +49,10 @@ export interface IDeliveryAssignment extends Document {
   codAmountPaise: number;
   codCollectedPaise: number;
   codSettled: boolean;
+  carrierPackageInfo?: CarrierPackageInfo;
+  firebaseOtpRequired: boolean;
+  firebaseVerifiedUid?: string;
+  firebaseVerifiedPhone?: string;
   payoutPaise: number;
   payoutBreakdown?: DeliveryPayoutBreakdown;
   tipPaise: number;
@@ -100,6 +106,12 @@ const geoPointSchema = new Schema<DeliveryGeoPoint>(
 const deliveryAssignmentSchema = new Schema<IDeliveryAssignment>(
   {
     assignmentCode: { type: String, required: true, unique: true, index: true },
+    taskType: {
+      type: String,
+      enum: ['ecommerce', 'carrier'],
+      default: 'ecommerce',
+      index: true,
+    },
     orderId: { type: String, required: true, index: true },
     orderNumber: { type: String, required: true, index: true },
     partnerId: { type: String, required: true, index: true },
@@ -144,6 +156,10 @@ const deliveryAssignmentSchema = new Schema<IDeliveryAssignment>(
     codAmountPaise: { type: Number, default: 0 },
     codCollectedPaise: { type: Number, default: 0 },
     codSettled: { type: Boolean, default: false },
+    carrierPackageInfo: { type: Schema.Types.Mixed, default: undefined },
+    firebaseOtpRequired: { type: Boolean, default: false },
+    firebaseVerifiedUid: { type: String },
+    firebaseVerifiedPhone: { type: String },
     payoutPaise: { type: Number, default: 4000 },
     payoutBreakdown: { type: Schema.Types.Mixed, default: undefined },
     tipPaise: { type: Number, default: 0 },
@@ -237,7 +253,9 @@ export function sanitizeAssignmentForPartner(assignment: AssignmentLike) {
   delete raw.__v;
 
   const obj = raw;
-  obj.otpRequired = Boolean(obj.deliveryOtp);
+  obj.taskType = obj.taskType || 'ecommerce';
+  obj.firebaseOtpRequired = Boolean(obj.firebaseOtpRequired);
+  obj.otpRequired = Boolean(obj.deliveryOtp || obj.firebaseOtpRequired);
   delete obj.deliveryOtp;
 
   // Rider should only see the pickup handover OTP while awaiting pickup verification

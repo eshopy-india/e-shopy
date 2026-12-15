@@ -4,8 +4,62 @@ import slugify from 'slugify';
 import { Category } from '../models/category.model.js';
 import { Product } from '../models/product.model.js';
 import { createLogger } from '@ornate/logger';
+import { getPublicProductVisibilityFilter } from '../utils/visibility.js';
 
 const log = createLogger('category-controller');
+
+function getAuthDb(): any {
+  const conn: any = mongoose.connection;
+  const client = typeof conn.getClient === 'function' ? conn.getClient() : conn.client;
+  const dbName = process.env.AUTH_DB_NAME ?? 'ornate_auth';
+  return client ? client.db(dbName) : mongoose.connection.useDb(dbName).db;
+}
+
+async function resolveSubcategorySellerDetails(params: {
+  subcategoryId?: string | null;
+  parentId?: string | null;
+}): Promise<{
+  isSellerAssigned: boolean;
+  assignedSellers: Array<{ sellerId: string; storeId?: string; name: string }>;
+}> {
+  if (!params.parentId) {
+    return { isSellerAssigned: false, assignedSellers: [] };
+  }
+  try {
+    const authDb = getAuthDb();
+    const orClauses: Record<string, unknown>[] = [
+      { categoryId: params.parentId, assignAllSubcategories: true },
+    ];
+    if (params.subcategoryId) {
+      orClauses.push(
+        { subcategoryId: params.subcategoryId },
+        { subcategoryIds: params.subcategoryId },
+      );
+    }
+    const sellers = await authDb
+      .collection('stores')
+      .find(
+        { isActive: true, status: 'active', $or: orClauses },
+        { projection: { sellerId: 1, storeId: 1, name: 1 } },
+      )
+      .toArray();
+    const assignedSellers = sellers.map((s: any) => {
+      const sid = String(s.sellerId || s.storeId || s._id);
+      return {
+        sellerId: sid,
+        storeId: String(s.storeId || sid),
+        name: String(s.name || ''),
+      };
+    });
+    return {
+      isSellerAssigned: assignedSellers.length > 0,
+      assignedSellers,
+    };
+  } catch (err) {
+    log.warn({ err }, 'Non-fatal: failed to resolve seller assignment for subcategory');
+    return { isSellerAssigned: false, assignedSellers: [] };
+  }
+}
 
 function buildSlug(name: string): string {
   return slugify(name, { lower: true, strict: true });
@@ -38,18 +92,21 @@ export async function listCategories(req: Request, res: Response, next: NextFunc
       else if (parentId) filter.parent = parentId;
     }
 
-    const categories = await Category.find(filter)
-      .select('name slug image parent order isActive')
-      .sort({ order: 1, name: 1 })
-      .lean();
+    const [categories, visibilityFilter] = await Promise.all([
+      Category.find(filter)
+        .select('name slug image parent order isActive isSellerAssigned assignedSellers')
+        .sort({ order: 1, name: 1 })
+        .lean(),
+      getPublicProductVisibilityFilter(),
+    ]);
     const categoryIds = categories.map((cat) => cat._id);
     const categoryIdStrs = categoryIds.map((id) => id.toString());
 
-    // Consolidate active product counts by root category and subcategory in a single $facet pipeline
+    // Consolidate visible active product counts by root category and subcategory in a single $facet pipeline
     const [facetRes] =
       categoryIds.length > 0
         ? await Product.aggregate([
-            { $match: { status: 'active', isPublished: true } },
+            { $match: visibilityFilter },
             {
               $facet: {
                 catCounts: [
@@ -213,6 +270,10 @@ export async function createCategory(req: Request, res: Response, next: NextFunc
     }
 
     const ancestors = parentDoc ? await buildAncestors(parentDoc._id.toString(), parentDoc) : [];
+    const sellerMeta = parentDoc
+      ? await resolveSubcategorySellerDetails({ parentId: parentDoc._id.toString() })
+      : { isSellerAssigned: false, assignedSellers: [] };
+
     const category = await Category.create({
       name: String(name).trim(),
       slug,
@@ -221,6 +282,8 @@ export async function createCategory(req: Request, res: Response, next: NextFunc
       parent: parentDoc ? parentDoc._id : null,
       ancestors,
       order: order ?? 0,
+      isSellerAssigned: sellerMeta.isSellerAssigned,
+      assignedSellers: sellerMeta.assignedSellers,
       seoTitle,
       seoDescription,
     });
@@ -336,6 +399,15 @@ export async function updateCategory(req: Request, res: Response, next: NextFunc
     }
 
     Object.assign(category, updates);
+    if (targetParent !== undefined) {
+      const nextParentId = category.parent ? category.parent.toString() : null;
+      const sellerMeta = await resolveSubcategorySellerDetails({
+        subcategoryId: category._id.toString(),
+        parentId: nextParentId,
+      });
+      category.isSellerAssigned = sellerMeta.isSellerAssigned;
+      category.assignedSellers = sellerMeta.assignedSellers;
+    }
     await category.save();
 
     // Cascade name/slug changes to descendants, products, and partner sellers in parallel

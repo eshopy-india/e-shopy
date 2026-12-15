@@ -4,6 +4,7 @@ import { Box, Typography, Container, useTheme, Snackbar, Alert } from "@mui/mate
 import {
   ShoppingServiceIcon,
   DeliveryServiceIcon,
+  CarrierServiceIcon,
   FlightServiceIcon,
   HotelServiceIcon,
   TaxiServiceIcon,
@@ -37,6 +38,13 @@ const SERVICES: ServiceItem[] = [
     IconComponent: DeliveryServiceIcon,
     path: "/delivery",
     tintColor: "rgba(16, 185, 129, 0.08)",
+  },
+  {
+    id: "carrier",
+    name: "E-Shopy Carrier",
+    IconComponent: CarrierServiceIcon,
+    path: "/carrier",
+    tintColor: "rgba(255, 121, 0, 0.1)",
   },
   {
     id: "flight",
@@ -135,8 +143,8 @@ export default function QuickServicesGrid() {
             display: "grid",
             gridTemplateColumns: {
               xs: "repeat(3, 1fr)",
-              sm: "repeat(3, 1fr)",
-              md: "repeat(9, 1fr)",
+              sm: "repeat(5, 1fr)",
+              md: "repeat(10, 1fr)",
             },
             columnGap: { xs: 1, sm: 2, md: 3 },
             rowGap: { xs: 2, sm: 2.5, md: 3 },
