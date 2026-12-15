@@ -285,11 +285,16 @@ export async function adminListProducts(req: Request, res: Response, next: NextF
     const skip = (page - 1) * limit;
     const search = req.query.search as string | undefined;
     const status = req.query.status as string | undefined;
+    const includeArchived = req.query.includeArchived === 'true';
     const category = req.query.category as string | undefined;
     const dateRange = buildDateRangeCondition(req.query.dateFrom, req.query.dateTo);
 
     const filter: Record<string, unknown> = {};
-    if (status && status !== 'all') filter.status = status;
+    if (status && status !== 'all') {
+      filter.status = status;
+    } else if (!includeArchived) {
+      filter.status = { $ne: 'archived' };
+    }
     if (category && category !== 'all') filter.category = category;
     if (dateRange) filter.createdAt = dateRange;
     if (search) filter.$text = { $search: search };
@@ -612,7 +617,7 @@ export async function deleteProduct(req: Request, res: Response, next: NextFunct
     const { id } = req.params;
     const product = await Product.findByIdAndUpdate(
       id,
-      { status: 'archived', isPublished: false },
+      { status: 'archived', isPublished: false, isFeatured: false },
       { new: true },
     );
 
@@ -624,6 +629,72 @@ export async function deleteProduct(req: Request, res: Response, next: NextFunct
     await emitSearchEvent(String(id), 'delete');
     log.info({ productId: id }, 'Product archived');
     res.json({ success: true, data: null, message: 'Product archived successfully.' });
+  } catch (err) {
+    next(err);
+  }
+}
+
+type BulkProductActionType = 'activate' | 'deactivate' | 'archive' | 'restore_active' | 'restore_inactive';
+
+// POST /api/v1/admin/products/bulk-action
+export async function bulkProductAction(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const { ids, action } = req.body as { ids?: unknown; action?: BulkProductActionType };
+
+    if (!Array.isArray(ids) || ids.length === 0) {
+      res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_IDS', message: 'Please select at least one product.' },
+      });
+      return;
+    }
+
+    const validActions: BulkProductActionType[] = [
+      'activate',
+      'deactivate',
+      'archive',
+      'restore_active',
+      'restore_inactive',
+    ];
+    if (!action || !validActions.includes(action)) {
+      res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_ACTION', message: 'Unsupported bulk action.' },
+      });
+      return;
+    }
+
+    if (action === 'archive' && !['admin', 'super_admin'].includes(req.user?.role ?? '')) {
+      res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'Admin role required to archive products.' },
+      });
+      return;
+    }
+
+    const uniqueIds = Array.from(new Set(ids.map((id) => String(id).trim()).filter(Boolean)));
+    const updateMap: Record<BulkProductActionType, Record<string, unknown>> = {
+      activate: { status: 'active', isPublished: true },
+      deactivate: { status: 'inactive', isPublished: false, isFeatured: false },
+      archive: { status: 'archived', isPublished: false, isFeatured: false },
+      restore_active: { status: 'active', isPublished: true },
+      restore_inactive: { status: 'inactive', isPublished: false, isFeatured: false },
+    };
+
+    const result = await Product.updateMany(
+      { _id: { $in: uniqueIds } },
+      { $set: updateMap[action] },
+    );
+
+    const searchEventType = action === 'activate' || action === 'restore_active' ? 'upsert' : 'delete';
+    await Promise.allSettled(uniqueIds.map((id) => emitSearchEvent(id, searchEventType)));
+
+    log.info({ action, count: result.modifiedCount, requested: uniqueIds.length }, 'Bulk product action applied');
+    res.json({
+      success: true,
+      data: { matchedCount: result.matchedCount, modifiedCount: result.modifiedCount },
+      message: `Bulk action "${action}" applied to ${result.matchedCount} product(s).`,
+    });
   } catch (err) {
     next(err);
   }

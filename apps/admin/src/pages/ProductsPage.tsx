@@ -5,7 +5,7 @@ import {
   TableRow, TableContainer, Button, Chip, Dialog, DialogTitle, DialogContent,
   DialogActions, TextField, Grid, MenuItem, CircularProgress,
   IconButton, Stack, Tooltip, Alert, FormControlLabel, Switch, InputAdornment,
-  Snackbar,
+  Snackbar, Checkbox, Tabs, Tab,
 } from '@mui/material';
 import {
   Add as AddIcon,
@@ -16,6 +16,10 @@ import {
   CloudUpload as CloudUploadIcon,
   CheckCircle as CheckCircleIcon,
   Refresh as RefreshIcon,
+  Archive as ArchiveIcon,
+  Unarchive as UnarchiveIcon,
+  PauseCircleOutline as PauseCircleIcon,
+  Close as CloseIcon,
 } from '@mui/icons-material';
 import api from '../api/client';
 import type { AdminProduct } from '@ornate/types';
@@ -135,6 +139,9 @@ export default function ProductsPage() {
   const [sponsorOnly, setSponsorOnly] = useState(false);
   const [dateFilter, setDateFilter] = useState<DateFilterValue>({ ...DEFAULT_DATE_FILTER });
   const [sortBy, setSortBy] = useState('newest');
+  const [viewTab, setViewTab] = useState<'catalog' | 'archived'>('catalog');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkArchiveConfirmOpen, setBulkArchiveConfirmOpen] = useState(false);
 
   // Toast notification state
   const [toast, setToast] = useState<{
@@ -193,6 +200,24 @@ export default function ProductsPage() {
       return data.data;
     },
   });
+
+  const {
+    data: archivedProductsData,
+    isLoading: isArchivedLoading,
+    isFetching: isArchivedFetching,
+    refetch: refetchArchived,
+  } = useQuery<{ items: AdminProduct[]; total?: number; pagination?: { total?: number } }>({
+    queryKey: ['admin-products-archived'],
+    queryFn: async () => {
+      const { data } = await api.get('/admin/products?status=archived&limit=100');
+      return data.data;
+    },
+  });
+
+  const invalidateProductQueries = () => {
+    queryClient.invalidateQueries({ queryKey: ['admin-products'] });
+    queryClient.invalidateQueries({ queryKey: ['admin-products-archived'] });
+  };
 
   const { data: rawCategories } = useQuery({
     queryKey: ['admin-categories-tree'],
@@ -393,7 +418,7 @@ export default function ProductsPage() {
       }
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['admin-products'] });
+      invalidateProductQueries();
       setDialogOpen(false);
       setEditingProduct(null);
       setFormError(null);
@@ -427,7 +452,7 @@ export default function ProductsPage() {
       await api.delete(`/admin/products/${id}`);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['admin-products'] });
+      invalidateProductQueries();
       setArchiveDialog({ open: false, productId: null, productName: '' });
       showToast('Product archived successfully', 'success');
     },
@@ -447,7 +472,7 @@ export default function ProductsPage() {
       return data;
     },
     onSuccess: (_, variables) => {
-      queryClient.invalidateQueries({ queryKey: ['admin-products'] });
+      invalidateProductQueries();
       showToast(
         variables.newStatus === 'active'
           ? 'Product activated & published to storefront successfully!'
@@ -476,11 +501,90 @@ export default function ProductsPage() {
       }
     },
     onSuccess: (res: any) => {
-      queryClient.invalidateQueries({ queryKey: ['admin-products'] });
+      invalidateProductQueries();
       showToast(res?.message || 'Product designated as Front Page Sponsor successfully!', 'success');
     },
     onError: (err: any) => {
       showToast(err.response?.data?.error?.message || err.message || 'Failed to set sponsor product', 'error');
+    },
+  });
+
+  const restoreMutation = useMutation({
+    mutationFn: async ({ id, activate }: { id: string; activate: boolean }) => {
+      const { data } = await api.patch(`/admin/products/${id}`, {
+        status: activate ? 'active' : 'inactive',
+        isPublished: activate,
+      });
+      return data;
+    },
+    onSuccess: (_, variables) => {
+      invalidateProductQueries();
+      showToast(
+        variables.activate
+          ? 'Product restored & published to storefront!'
+          : 'Product restored to catalog as Inactive.',
+        'success',
+      );
+    },
+    onError: (err: any) => {
+      showToast(err.response?.data?.error?.message || 'Failed to restore product', 'error');
+    },
+  });
+
+  type BulkActionType = 'activate' | 'deactivate' | 'archive' | 'restore_active' | 'restore_inactive';
+
+  const bulkActionMutation = useMutation({
+    mutationFn: async ({ ids, action }: { ids: string[]; action: BulkActionType }) => {
+      try {
+        const { data } = await api.post('/admin/products/bulk-action', { ids, action });
+        return { total: ids.length, succeeded: data?.data?.matchedCount ?? ids.length, failed: 0 };
+      } catch (err: any) {
+        if (err?.response?.status !== 404) {
+          throw err;
+        }
+        // Fallback when backend /bulk-action endpoint is not yet deployed
+        const results = await Promise.allSettled(
+          ids.map((id) => {
+            if (action === 'archive') {
+              return api.delete(`/admin/products/${id}`);
+            }
+            const isActivating = action === 'activate' || action === 'restore_active';
+            return api.patch(`/admin/products/${id}`, {
+              status: isActivating ? 'active' : 'inactive',
+              isPublished: isActivating,
+              ...(isActivating ? {} : { isFeatured: false }),
+            });
+          }),
+        );
+        const succeeded = results.filter((r) => r.status === 'fulfilled').length;
+        const failed = results.length - succeeded;
+        if (succeeded === 0 && failed > 0) {
+          throw new Error('Bulk action failed for all selected products.');
+        }
+        return { total: ids.length, succeeded, failed };
+      }
+    },
+    onSuccess: (res, variables) => {
+      invalidateProductQueries();
+      setSelectedIds([]);
+      setBulkArchiveConfirmOpen(false);
+      const labelMap: Record<BulkActionType, string> = {
+        activate: 'activated',
+        deactivate: 'deactivated',
+        archive: 'archived',
+        restore_active: 'restored & activated',
+        restore_inactive: 'restored as inactive',
+      };
+      const actionLabel = labelMap[variables.action];
+      if (res.failed > 0) {
+        showToast(`${res.succeeded} product(s) ${actionLabel}, ${res.failed} failed.`, 'warning');
+      } else {
+        showToast(`${res.succeeded} product(s) ${actionLabel} successfully!`, 'success');
+      }
+    },
+    onError: (err: any) => {
+      setBulkArchiveConfirmOpen(false);
+      showToast(err.response?.data?.error?.message || err.message || 'Bulk action failed', 'error');
     },
   });
 
@@ -586,14 +690,29 @@ export default function ProductsPage() {
     setDialogOpen(true);
   };
 
+  const catalogItems = useMemo(
+    () => (productsData?.items || []).filter((p) => p.status !== 'archived'),
+    [productsData?.items],
+  );
+
+  const archivedItems = useMemo(() => {
+    const fromArchivedQuery = (archivedProductsData?.items || []).filter((p) => p.status === 'archived');
+    if (fromArchivedQuery.length > 0) return fromArchivedQuery;
+    // Fallback if backend returned archived items inside /admin/products
+    return (productsData?.items || []).filter((p) => p.status === 'archived');
+  }, [archivedProductsData?.items, productsData?.items]);
+
+  const activeSourceItems = viewTab === 'archived' ? archivedItems : catalogItems;
+
   const filteredProducts = useMemo(() => {
-    const items = productsData?.items || [];
-    const filtered = items.filter((p) => {
-      // Status filter
-      if (statusFilter === 'active') {
-        if (p.status !== 'active' || !p.isPublished) return false;
-      } else if (statusFilter === 'inactive') {
-        if (p.status === 'active' && p.isPublished) return false;
+    const filtered = activeSourceItems.filter((p) => {
+      if (viewTab === 'catalog') {
+        if (statusFilter === 'active') {
+          if (p.status !== 'active' || !p.isPublished) return false;
+        } else if (statusFilter === 'inactive') {
+          if (p.status === 'active' && p.isPublished) return false;
+        }
+        if (sponsorOnly && !p.isFeatured) return false;
       }
 
       if (categoryFilter !== 'all') {
@@ -615,8 +734,6 @@ export default function ProductsPage() {
         const assignStatus = p.assignmentStatus || (effectiveSeller ? 'assigned' : 'unassigned');
         if (assignStatus !== assignmentFilter) return false;
       }
-
-      if (sponsorOnly && !p.isFeatured) return false;
 
       if (!matchesDateFilter(p.createdAt, dateFilter)) return false;
 
@@ -649,7 +766,7 @@ export default function ProductsPage() {
       }
       return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
     });
-  }, [productsData?.items, statusFilter, categoryFilter, stockFilter, assignmentFilter, sponsorOnly, dateFilter, searchQuery, sortBy]);
+  }, [activeSourceItems, viewTab, statusFilter, categoryFilter, stockFilter, assignmentFilter, sponsorOnly, dateFilter, searchQuery, sortBy]);
 
   const mrpNum = Number(form.mrp) || 0;
   const sellingNum = Number(form.sellingPrice) || 0;
@@ -685,8 +802,37 @@ export default function ProductsPage() {
     ? (((baseSellingRupeesPreview - inwardNum) / baseSellingRupeesPreview) * 100).toFixed(1)
     : '0';
   const computedProfit = Math.max(0, baseSellingRupeesPreview - inwardNum);
-  const currentSponsor = productsData?.items?.find((p) => p.isFeatured);
+  const currentSponsor = catalogItems.find((p) => p.isFeatured);
   const productsPagination = usePagination(filteredProducts, 10);
+
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const validSelectedIds = useMemo(() => {
+    const validIds = new Set(activeSourceItems.map((p) => p.id));
+    return selectedIds.filter((id) => validIds.has(id));
+  }, [activeSourceItems, selectedIds]);
+
+  const pageIds = productsPagination.paginatedRows.map((p) => p.id);
+  const allPageSelected = pageIds.length > 0 && pageIds.every((id) => selectedIdSet.has(id));
+  const somePageSelected = pageIds.some((id) => selectedIdSet.has(id)) && !allPageSelected;
+
+  const toggleSelectAllOnPage = () => {
+    if (allPageSelected) {
+      const pageIdSet = new Set(pageIds);
+      setSelectedIds((prev) => prev.filter((id) => !pageIdSet.has(id)));
+    } else {
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...pageIds])));
+    }
+  };
+
+  const toggleSelectRow = (id: string) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const activeTotalCount = viewTab === 'archived'
+    ? (archivedProductsData?.pagination?.total ?? archivedProductsData?.total ?? archivedItems.length)
+    : (productsData?.pagination?.total ?? productsData?.total ?? catalogItems.length);
+  const activeIsLoading = viewTab === 'archived' ? isArchivedLoading : isLoading;
+  const activeIsFetching = viewTab === 'archived' ? isArchivedFetching : isFetching;
 
   return (
     <Box>
@@ -773,25 +919,97 @@ export default function ProductsPage() {
         )}
       </Paper>
 
+      {/* Catalog vs Archived Products Tabs */}
+      <Paper
+        elevation={0}
+        sx={{
+          mb: 2.5,
+          borderRadius: '8px',
+          border: '1px solid #e2e8f0',
+          bgcolor: '#fff',
+          px: 1,
+        }}
+      >
+        <Tabs
+          value={viewTab}
+          onChange={(_, nextTab: 'catalog' | 'archived') => {
+            setViewTab(nextTab);
+            setSelectedIds([]);
+            productsPagination.setPage(0);
+          }}
+          sx={{
+            minHeight: 46,
+            '& .MuiTab-root': { fontWeight: 800, textTransform: 'none', minHeight: 46 },
+            '& .Mui-selected': { color: '#ea580c' },
+            '& .MuiTabs-indicator': { bgcolor: '#ea580c', height: 3 },
+          }}
+        >
+          <Tab
+            value="catalog"
+            label={
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                <span>Product Catalog</span>
+                <Chip
+                  label={catalogItems.length}
+                  size="small"
+                  sx={{
+                    height: 20,
+                    fontSize: 11,
+                    fontWeight: 800,
+                    bgcolor: viewTab === 'catalog' ? '#ffedd5' : '#f1f5f9',
+                    color: viewTab === 'catalog' ? '#c2410c' : '#475569',
+                  }}
+                />
+              </Box>
+            }
+          />
+          <Tab
+            value="archived"
+            icon={<ArchiveIcon fontSize="small" />}
+            iconPosition="start"
+            label={
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                <span>Archived Products</span>
+                <Chip
+                  label={archivedItems.length}
+                  size="small"
+                  sx={{
+                    height: 20,
+                    fontSize: 11,
+                    fontWeight: 800,
+                    bgcolor: viewTab === 'archived' ? '#fee2e2' : '#f1f5f9',
+                    color: viewTab === 'archived' ? '#b91c1c' : '#475569',
+                  }}
+                />
+              </Box>
+            }
+          />
+        </Tabs>
+      </Paper>
+
       {/* Filter / Search Bar */}
       <FilterOptions
         search={searchQuery}
         onSearchChange={setSearchQuery}
         searchPlaceholder="Search product name, brand, SKU, category, seller..."
         filters={[
-          {
-            key: 'status',
-            label: 'Status',
-            type: 'select',
-            value: statusFilter,
-            onChange: (val) => setStatusFilter(val as any),
-            minWidth: 155,
-            options: [
-              { value: 'all', label: 'All Statuses' },
-              { value: 'active', label: 'Active Only' },
-              { value: 'inactive', label: 'Inactive Only' },
-            ],
-          },
+          ...(viewTab === 'catalog'
+            ? [
+                {
+                  key: 'status',
+                  label: 'Status',
+                  type: 'select' as const,
+                  value: statusFilter,
+                  onChange: (val: any) => setStatusFilter(val),
+                  minWidth: 155,
+                  options: [
+                    { value: 'all', label: 'All Statuses' },
+                    { value: 'active', label: 'Active Only' },
+                    { value: 'inactive', label: 'Inactive Only' },
+                  ],
+                },
+              ]
+            : []),
           {
             key: 'category',
             label: 'Department',
@@ -835,14 +1053,18 @@ export default function ProductsPage() {
               { value: 'unassigned', label: 'Unassigned' },
             ],
           },
-          {
-            key: 'sponsor',
-            label: 'Sponsor Only',
-            type: 'toggle',
-            value: sponsorOnly,
-            onChange: setSponsorOnly,
-            icon: <StarIcon fontSize="small" />,
-          },
+          ...(viewTab === 'catalog'
+            ? [
+                {
+                  key: 'sponsor',
+                  label: 'Sponsor Only',
+                  type: 'toggle' as const,
+                  value: sponsorOnly,
+                  onChange: setSponsorOnly,
+                  icon: <StarIcon fontSize="small" />,
+                },
+              ]
+            : []),
         ]}
         dateFilter={{
           label: 'Added',
@@ -861,14 +1083,14 @@ export default function ProductsPage() {
             { value: 'name_asc', label: 'Name: A → Z' },
           ],
         }}
-        totalCount={productsData?.pagination?.total ?? productsData?.total ?? productsData?.items?.length ?? 0}
+        totalCount={activeTotalCount}
         filteredCount={filteredProducts.length}
-        itemLabel="products"
-        onRefresh={() => refetch()}
-        isRefreshing={isFetching}
+        itemLabel={viewTab === 'archived' ? 'archived products' : 'products'}
+        onRefresh={() => (viewTab === 'archived' ? refetchArchived() : refetch())}
+        isRefreshing={activeIsFetching}
         onExportCsv={() =>
           exportRowsToCsv(
-            'products-catalog',
+            viewTab === 'archived' ? 'archived-products' : 'products-catalog',
             [
               { header: 'Name', value: (p) => p.name },
               { header: 'SKU', value: (p) => p.sku },
@@ -887,16 +1109,128 @@ export default function ProductsPage() {
         exportDisabled={filteredProducts.length === 0}
       />
 
+      {/* Bulk Selection Action Bar */}
+      {validSelectedIds.length > 0 && (
+        <Paper
+          elevation={0}
+          sx={{
+            mb: 2,
+            px: 2.5,
+            py: 1.5,
+            borderRadius: '8px',
+            border: '1px solid #fed7aa',
+            bgcolor: '#fff7ed',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 1.5,
+          }}
+        >
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+            <Chip
+              label={`${validSelectedIds.length} selected`}
+              size="small"
+              sx={{ bgcolor: '#ea580c', color: '#fff', fontWeight: 800 }}
+            />
+            {filteredProducts.length > validSelectedIds.length && (
+              <Button
+                size="small"
+                onClick={() => setSelectedIds(filteredProducts.map((p) => p.id))}
+                sx={{ fontWeight: 700, color: '#c2410c', textTransform: 'none' }}
+              >
+                Select all {filteredProducts.length} matching
+              </Button>
+            )}
+          </Box>
+
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            {viewTab === 'catalog' ? (
+              <>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="success"
+                  startIcon={<CheckCircleIcon fontSize="small" />}
+                  disabled={bulkActionMutation.isPending}
+                  onClick={() => bulkActionMutation.mutate({ ids: validSelectedIds, action: 'activate' })}
+                  sx={{ fontWeight: 700, bgcolor: '#fff' }}
+                >
+                  Activate
+                </Button>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="warning"
+                  startIcon={<PauseCircleIcon fontSize="small" />}
+                  disabled={bulkActionMutation.isPending}
+                  onClick={() => bulkActionMutation.mutate({ ids: validSelectedIds, action: 'deactivate' })}
+                  sx={{ fontWeight: 700, bgcolor: '#fff' }}
+                >
+                  Deactivate
+                </Button>
+                <Button
+                  size="small"
+                  variant="contained"
+                  color="error"
+                  startIcon={<ArchiveIcon fontSize="small" />}
+                  disabled={bulkActionMutation.isPending}
+                  onClick={() => setBulkArchiveConfirmOpen(true)}
+                  sx={{ fontWeight: 700 }}
+                >
+                  Archive ({validSelectedIds.length})
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button
+                  size="small"
+                  variant="contained"
+                  color="success"
+                  startIcon={<UnarchiveIcon fontSize="small" />}
+                  disabled={bulkActionMutation.isPending}
+                  onClick={() => bulkActionMutation.mutate({ ids: validSelectedIds, action: 'restore_active' })}
+                  sx={{ fontWeight: 700 }}
+                >
+                  Restore &amp; Activate
+                </Button>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  startIcon={<UnarchiveIcon fontSize="small" />}
+                  disabled={bulkActionMutation.isPending}
+                  onClick={() => bulkActionMutation.mutate({ ids: validSelectedIds, action: 'restore_inactive' })}
+                  sx={{ fontWeight: 700, bgcolor: '#fff', color: '#334155', borderColor: '#cbd5e1' }}
+                >
+                  Restore as Inactive
+                </Button>
+              </>
+            )}
+            <Button
+              size="small"
+              startIcon={<CloseIcon fontSize="small" />}
+              disabled={bulkActionMutation.isPending}
+              onClick={() => setSelectedIds([])}
+              sx={{ fontWeight: 700, color: '#64748b' }}
+            >
+              Clear
+            </Button>
+          </Stack>
+        </Paper>
+      )}
+
       {/* Products Table with Responsive Container */}
       <Paper elevation={0} sx={{ borderRadius: '8px', border: '1px solid #e2e8f0', overflow: 'hidden' }}>
-        {isLoading ? (
+        {activeIsLoading ? (
           <Box sx={{ display: 'flex', justifyContent: 'center', py: 12 }}>
             <CircularProgress />
           </Box>
         ) : filteredProducts.length === 0 ? (
           <Box sx={{ py: 8, textAlign: 'center' }}>
             <Typography variant="body2" color="text.secondary">
-              No products match the current search or filters.
+              {viewTab === 'archived'
+                ? 'No archived products found.'
+                : 'No products match the current search or filters.'}
             </Typography>
           </Box>
         ) : (
@@ -905,6 +1239,15 @@ export default function ProductsPage() {
             <Table size="small">
               <TableHead sx={{ bgcolor: '#f8fafc' }}>
                 <TableRow>
+                  <TableCell padding="checkbox">
+                    <Checkbox
+                      size="small"
+                      checked={allPageSelected}
+                      indeterminate={somePageSelected}
+                      onChange={toggleSelectAllOnPage}
+                      inputProps={{ 'aria-label': 'Select all products on page' }}
+                    />
+                  </TableCell>
                   <TableCell sx={{ fontWeight: 800, color: '#475569' }}>Product</TableCell>
                   <TableCell sx={{ fontWeight: 800, color: '#475569' }}>SKU</TableCell>
                   <TableCell sx={{ fontWeight: 800, color: '#475569' }}>Department</TableCell>
@@ -926,7 +1269,24 @@ export default function ProductsPage() {
                   const margin = baseSelling > 0 ? (((baseSelling - inward) / baseSelling) * 100).toFixed(0) : '0';
 
                   return (
-                    <TableRow key={product.id} hover sx={{ '&:last-child td': { border: 0 } }}>
+                    <TableRow
+                      key={product.id}
+                      hover
+                      selected={selectedIdSet.has(product.id)}
+                      sx={{
+                        '&:last-child td': { border: 0 },
+                        '&.Mui-selected': { bgcolor: '#fff7ed' },
+                        '&.Mui-selected:hover': { bgcolor: '#ffedd5' },
+                      }}
+                    >
+                      <TableCell padding="checkbox">
+                        <Checkbox
+                          size="small"
+                          checked={selectedIdSet.has(product.id)}
+                          onChange={() => toggleSelectRow(product.id)}
+                          inputProps={{ 'aria-label': `Select ${product.name}` }}
+                        />
+                      </TableCell>
                       <TableCell sx={{ minWidth: 240 }}>
                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
                           <Box sx={{ width: 44, height: 44, borderRadius: '6px', overflow: 'hidden', bgcolor: '#f1f5f9', flexShrink: 0 }}>
@@ -1055,67 +1415,111 @@ export default function ProductsPage() {
                       </TableCell>
                       <TableCell sx={{ textAlign: 'right', minWidth: 230 }}>
                         <Box sx={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: 1 }}>
-                          {(() => {
-                            const isProductActive = product.status === 'active' && product.isPublished;
-
-                            return (
-                              <>
-                                <Tooltip title={isProductActive ? "Click to Disable / Deactivate product" : "Click to Enable / Activate product"}>
-                                  <span>
-                                    <Switch
-                                      size="small"
-                                      checked={isProductActive}
-                                      disabled={toggleStatusMutation.isPending}
-                                      onChange={() =>
-                                        toggleStatusMutation.mutate({
-                                          id: product.id,
-                                          newStatus: isProductActive ? 'inactive' : 'active',
-                                        })
-                                      }
-                                      color="success"
-                                    />
-                                  </span>
-                                </Tooltip>
-                                <Chip
-                                  label={isProductActive ? 'Active' : 'Inactive'}
+                          {viewTab === 'archived' ? (
+                            <>
+                              <Chip
+                                label="Archived"
+                                size="small"
+                                sx={{
+                                  fontWeight: 800,
+                                  fontSize: 11,
+                                  bgcolor: '#f1f5f9',
+                                  color: '#475569',
+                                }}
+                              />
+                              <Tooltip title="Restore to Catalog as Inactive">
+                                <Button
                                   size="small"
-                                  sx={{
-                                    fontWeight: 800,
-                                    fontSize: 11,
-                                    bgcolor: isProductActive ? '#dcfce7' : '#fee2e2',
-                                    color: isProductActive ? '#15803d' : '#b91c1c',
-                                  }}
-                                />
-                              </>
-                            );
-                          })()}
-                          <Tooltip title={product.isFeatured ? "Active Front Storefront Sponsor" : "Set as Front Page Sponsor Product"}>
-                            <IconButton
-                              size="small"
-                              onClick={() => setSponsorMutation.mutate(product.id)}
-                              disabled={setSponsorMutation.isPending || product.status !== 'active' || !product.isPublished}
-                              sx={{ color: product.isFeatured ? '#ea580c' : '#cbd5e1', '&:hover': { color: '#ea580c' } }}
-                            >
-                              <StarIcon fontSize="small" />
-                            </IconButton>
-                          </Tooltip>
-                          <IconButton size="small" onClick={() => openEditDialog(product)} title="Edit Product">
-                            <EditIcon fontSize="small" />
-                          </IconButton>
-                          <IconButton
-                            size="small"
-                            color="error"
-                            onClick={() => {
-                              setArchiveDialog({
-                                open: true,
-                                productId: product.id,
-                                productName: product.name,
-                              });
-                            }}
-                            title="Archive Product"
-                          >
-                            <DeleteIcon fontSize="small" />
-                          </IconButton>
+                                  variant="outlined"
+                                  startIcon={<UnarchiveIcon fontSize="small" />}
+                                  disabled={restoreMutation.isPending}
+                                  onClick={() => restoreMutation.mutate({ id: product.id, activate: false })}
+                                  sx={{ fontWeight: 700, fontSize: 11, py: 0.25, px: 1, borderColor: '#cbd5e1', color: '#334155' }}
+                                >
+                                  Restore
+                                </Button>
+                              </Tooltip>
+                              <Tooltip title="Restore & Activate on Storefront">
+                                <Button
+                                  size="small"
+                                  variant="contained"
+                                  color="success"
+                                  disabled={restoreMutation.isPending}
+                                  onClick={() => restoreMutation.mutate({ id: product.id, activate: true })}
+                                  sx={{ fontWeight: 700, fontSize: 11, py: 0.25, px: 1 }}
+                                >
+                                  Activate
+                                </Button>
+                              </Tooltip>
+                              <IconButton size="small" onClick={() => openEditDialog(product)} title="Edit Product">
+                                <EditIcon fontSize="small" />
+                              </IconButton>
+                            </>
+                          ) : (
+                            <>
+                              {(() => {
+                                const isProductActive = product.status === 'active' && product.isPublished;
+
+                                return (
+                                  <>
+                                    <Tooltip title={isProductActive ? "Click to Disable / Deactivate product" : "Click to Enable / Activate product"}>
+                                      <span>
+                                        <Switch
+                                          size="small"
+                                          checked={isProductActive}
+                                          disabled={toggleStatusMutation.isPending}
+                                          onChange={() =>
+                                            toggleStatusMutation.mutate({
+                                              id: product.id,
+                                              newStatus: isProductActive ? 'inactive' : 'active',
+                                            })
+                                          }
+                                          color="success"
+                                        />
+                                      </span>
+                                    </Tooltip>
+                                    <Chip
+                                      label={isProductActive ? 'Active' : 'Inactive'}
+                                      size="small"
+                                      sx={{
+                                        fontWeight: 800,
+                                        fontSize: 11,
+                                        bgcolor: isProductActive ? '#dcfce7' : '#fee2e2',
+                                        color: isProductActive ? '#15803d' : '#b91c1c',
+                                      }}
+                                    />
+                                  </>
+                                );
+                              })()}
+                              <Tooltip title={product.isFeatured ? "Active Front Storefront Sponsor" : "Set as Front Page Sponsor Product"}>
+                                <IconButton
+                                  size="small"
+                                  onClick={() => setSponsorMutation.mutate(product.id)}
+                                  disabled={setSponsorMutation.isPending || product.status !== 'active' || !product.isPublished}
+                                  sx={{ color: product.isFeatured ? '#ea580c' : '#cbd5e1', '&:hover': { color: '#ea580c' } }}
+                                >
+                                  <StarIcon fontSize="small" />
+                                </IconButton>
+                              </Tooltip>
+                              <IconButton size="small" onClick={() => openEditDialog(product)} title="Edit Product">
+                                <EditIcon fontSize="small" />
+                              </IconButton>
+                              <IconButton
+                                size="small"
+                                color="error"
+                                onClick={() => {
+                                  setArchiveDialog({
+                                    open: true,
+                                    productId: product.id,
+                                    productName: product.name,
+                                  });
+                                }}
+                                title="Archive Product"
+                              >
+                                <DeleteIcon fontSize="small" />
+                              </IconButton>
+                            </>
+                          )}
                         </Box>
                       </TableCell>
                     </TableRow>
@@ -1679,6 +2083,45 @@ export default function ProductsPage() {
             sx={{ fontWeight: 800, borderRadius: '8px', px: 2.5 }}
           >
             {deleteMutation.isPending ? 'Archiving…' : 'Archive Product'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Bulk Archive Confirmation Dialog */}
+      <Dialog
+        open={bulkArchiveConfirmOpen}
+        onClose={() => !bulkActionMutation.isPending && setBulkArchiveConfirmOpen(false)}
+        maxWidth="xs"
+        fullWidth
+        PaperProps={{ sx: { borderRadius: '12px', p: 1 } }}
+      >
+        <DialogTitle sx={{ fontWeight: 900, pb: 1, color: '#0f172a' }}>
+          Archive {validSelectedIds.length} Product{validSelectedIds.length === 1 ? '' : 's'}
+        </DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary">
+            Are you sure you want to archive <strong>{validSelectedIds.length}</strong> selected product{validSelectedIds.length === 1 ? '' : 's'}?
+          </Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
+            Archived products will be moved to the Archived Products tab and hidden from the storefront.
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2, pt: 1, gap: 1 }}>
+          <Button
+            onClick={() => setBulkArchiveConfirmOpen(false)}
+            disabled={bulkActionMutation.isPending}
+            sx={{ fontWeight: 700, color: '#64748b' }}
+          >
+            Cancel
+          </Button>
+          <Button
+            variant="contained"
+            color="error"
+            disabled={bulkActionMutation.isPending || validSelectedIds.length === 0}
+            onClick={() => bulkActionMutation.mutate({ ids: validSelectedIds, action: 'archive' })}
+            sx={{ fontWeight: 800, borderRadius: '8px', px: 2.5 }}
+          >
+            {bulkActionMutation.isPending ? 'Archiving…' : `Archive ${validSelectedIds.length}`}
           </Button>
         </DialogActions>
       </Dialog>

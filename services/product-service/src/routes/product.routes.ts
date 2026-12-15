@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import {
   listProducts, getProductBySlug, getFeaturedProduct,
-  adminListProducts, createProduct, updateProduct, deleteProduct, getAdminProduct, setSponsorProduct,
+  adminListProducts, createProduct, updateProduct, deleteProduct, bulkProductAction, getAdminProduct, setSponsorProduct,
   sellerListProducts, sellerCreateProduct, sellerUpdateProduct,
   storeListProducts, storeCreateProduct, storeUpdateProduct, adminAutoAssignStock,
   getPublicSellerProducts, generateUniqueSku,
@@ -69,6 +69,8 @@ router.get('/api/v1/admin/products/generate-sku', attachUser, requireRole('catal
 router.get('/admin/products/generate-sku', attachUser, requireRole('catalog_manager'), generateUniqueSku);
 router.post('/api/v1/admin/products', attachUser, requireRole('catalog_manager'), validate(createProductSchema), createProduct);
 router.post('/admin/products', attachUser, requireRole('catalog_manager'), validate(createProductSchema), createProduct);
+router.post('/api/v1/admin/products/bulk-action', attachUser, requireRole('catalog_manager'), bulkProductAction);
+router.post('/admin/products/bulk-action', attachUser, requireRole('catalog_manager'), bulkProductAction);
 
 // ---- Standalone product image upload to ImageKit ----
 router.post('/api/v1/admin/products/upload-images', attachUser, requireRole('catalog_manager'), uploadMultipleStandaloneImages);
