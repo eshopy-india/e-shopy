@@ -14,7 +14,7 @@ import {
   Home as HomeIcon,
   Category as CategoryIcon,
   Person as PersonIcon,
-  Menu as MenuIcon,
+  MoreHoriz as MoreHorizIcon,
   Close as CloseIcon,
   FmdGood as LocationIcon,
   ChevronRight as ChevronRightIcon,
@@ -31,6 +31,7 @@ import { useThemeStore } from '../store/theme.store';
 import { useUIStore } from '../store/ui.store';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useDebounce } from '../hooks/useDebounce';
+import { useActiveCarrierOrdersCount } from '../hooks/useActiveCarrierOrdersCount';
 import { DUMMY_CATEGORIES } from '../data/dummyData';
 import api from '../api/client';
 import Footer from '../components/Footer.tsx';
@@ -57,6 +58,7 @@ export default function StorefrontLayout() {
     }
   }, [user, clearAuth, queryClient]);
   const itemCount = useCartStore((s) => s.itemCount);
+  const activeCarrierCount = useActiveCarrierOrdersCount();
   const { mode } = useThemeStore();
   const isLight = mode === 'light';
   const mobileSearchOpen = useUIStore((s) => s.mobileSearchOpen);
@@ -168,12 +170,12 @@ export default function StorefrontLayout() {
   };
 
   const getBottomNavValue = () => {
+    if (drawerOpen) return 3;
     if (location.pathname === '/' && location.search.includes('tab=categories')) return 1;
-    if (location.pathname === '/') return 0;
     if (location.pathname.startsWith('/categories')) return 1;
-    if (location.pathname.startsWith('/cart')) return 2;
-    if (location.pathname.startsWith('/account') || location.pathname.startsWith('/wallet') || location.pathname.startsWith('/login')) return 3;
-    return 0;
+    if (location.pathname === '/') return 0;
+    if (location.pathname.startsWith('/orders')) return 2;
+    return -1;
   };
 
   const layoutStyles = getMainLayoutStyles(isMobile, location.pathname);
@@ -528,13 +530,6 @@ export default function StorefrontLayout() {
             }}
           >
             <Toolbar sx={{ px: 2, minHeight: 56, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <IconButton
-                sx={{ color: isLight ? '#172B30' : 'white', p: 1 }}
-                onClick={() => setDrawerOpen(true)}
-              >
-                <MenuIcon />
-              </IconButton>
-
               <Box
                 component={RouterLink}
                 to="/"
@@ -633,36 +628,64 @@ export default function StorefrontLayout() {
                     <CartIcon fontSize="small" />
                   </Badge>
                 </IconButton>
+
+                <IconButton
+                  component={RouterLink}
+                  to={isAuthenticated ? '/account' : '/login'}
+                  aria-label={isAuthenticated ? 'My Account' : 'Sign In'}
+                  sx={{ p: 0.25, ml: 0.25 }}
+                >
+                  <Avatar
+                    src={user?.profilePicture || user?.avatar}
+                    alt={user?.name || 'Profile'}
+                    sx={{
+                      width: 30,
+                      height: 30,
+                      bgcolor: '#FF7900',
+                      color: 'white',
+                      fontSize: '0.82rem',
+                      fontWeight: 800,
+                      border: `1.5px solid ${isLight ? 'rgba(255, 121, 0, 0.35)' : 'rgba(255, 255, 255, 0.2)'}`,
+                    }}
+                  >
+                    {isAuthenticated && user?.name?.[0] ? user.name[0].toUpperCase() : <PersonIcon sx={{ fontSize: 18 }} />}
+                  </Avatar>
+                </IconButton>
               </Stack>
             </Toolbar>
           </AppBar>
         </Box>
       )}
 
-      {/* Mobile Drawer (Side sheet) */}
+      {/* Mobile More Bottom Sheet (Slide-up card replacing left sidebar) */}
       <Drawer
-        anchor="left"
+        anchor="bottom"
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
         PaperProps={{
           sx: {
-            width: 290,
+            borderRadius: '20px 20px 0 0',
+            maxHeight: '86vh',
             bgcolor: isLight ? '#FFFFFF' : '#0F172A',
             color: isLight ? '#172B30' : 'white',
             display: 'flex',
             flexDirection: 'column',
+            overflow: 'hidden',
           },
         }}
       >
-        <Box sx={{ p: 2.5, display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: `1px solid ${isLight ? '#E5E7EB' : '#1E293B'}` }}>
+        <Box sx={{ pt: 1.25, pb: 0.25, display: 'flex', justifyContent: 'center', flexShrink: 0 }}>
+          <Box sx={{ width: 38, height: 4, borderRadius: 999, bgcolor: isLight ? '#CBD5E1' : '#334155' }} />
+        </Box>
+        <Box sx={{ px: 2.5, py: 1.5, display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: `1px solid ${isLight ? '#E5E7EB' : '#1E293B'}`, flexShrink: 0 }}>
           <Box
             component="img"
             src="/logo.svg"
             alt="E-Shopy"
             sx={{
-              height: 32,
+              height: 30,
               width: 'auto',
-              maxWidth: 130,
+              maxWidth: 124,
               objectFit: 'contain',
             }}
           />
@@ -670,6 +693,8 @@ export default function StorefrontLayout() {
             <CloseIcon fontSize="small" />
           </IconButton>
         </Box>
+
+        <Box sx={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', pb: nativeApp ? '12px' : 'env(safe-area-inset-bottom, 0px)' }}>
 
         {/* User Card in Drawer */}
         <Box sx={{ p: 2.5, bgcolor: isLight ? '#F5F6F7' : '#1E293B', borderBottom: `1px solid ${isLight ? '#E5E7EB' : '#334155'}` }}>
@@ -828,6 +853,20 @@ export default function StorefrontLayout() {
                   primary="E-Shopy Carrier"
                   primaryTypographyProps={{ fontSize: '0.9rem', fontWeight: 700, color: isLight ? '#172B30' : 'white' }}
                 />
+                {activeCarrierCount > 0 && (
+                  <Chip
+                    label={`${activeCarrierCount} active`}
+                    size="small"
+                    sx={{
+                      mr: 0.75,
+                      height: 20,
+                      fontWeight: 800,
+                      fontSize: '0.68rem',
+                      bgcolor: '#FF7900',
+                      color: '#FFFFFF',
+                    }}
+                  />
+                )}
                 <ChevronRightIcon sx={{ color: '#9CA3AF', fontSize: 18 }} />
               </ListItemButton>
             </ListItem>
@@ -944,6 +983,7 @@ export default function StorefrontLayout() {
               Sign Out
             </Button>
           )}
+        </Box>
         </Box>
       </Drawer>
 
@@ -1252,20 +1292,33 @@ export default function StorefrontLayout() {
               to="/?tab=categories"
             />
             <BottomNavigationAction
-              label="Cart"
-              icon={
-                <Badge badgeContent={itemCount} color="secondary">
-                  <CartIcon />
-                </Badge>
-              }
+              label="My Orders"
+              icon={<OrdersIcon />}
               component={RouterLink}
-              to="/cart"
+              to={isAuthenticated ? '/orders' : '/login'}
             />
             <BottomNavigationAction
-              label={isAuthenticated ? 'Account' : 'Sign In'}
-              icon={<PersonIcon />}
-              component={RouterLink}
-              to={isAuthenticated ? '/account' : '/login'}
+              label="More"
+              icon={
+                <Badge
+                  badgeContent={activeCarrierCount}
+                  max={99}
+                  invisible={activeCarrierCount <= 0}
+                  sx={{
+                    '& .MuiBadge-badge': {
+                      bgcolor: '#FF7900',
+                      color: '#FFFFFF',
+                      fontWeight: 900,
+                      fontSize: '0.62rem',
+                      minWidth: 16,
+                      height: 16,
+                    },
+                  }}
+                >
+                  <MoreHorizIcon />
+                </Badge>
+              }
+              onClick={() => setDrawerOpen(true)}
             />
           </BottomNavigation>
         </Paper>

@@ -8,6 +8,7 @@ import ScrollToTop from './components/ScrollToTop.tsx';
 import GuestRoute from './components/GuestRoute.tsx';
 import ProtectedRoute from './components/ProtectedRoute.tsx';
 import AppUpdateBanner from './components/AppUpdateBanner.tsx';
+import { notifyNativeStorefrontOtaReady } from './hooks/useWebAppUpdater.ts';
 import AppPermissionsPrompt from './components/AppPermissionsPrompt.tsx';
 import { lazyWithRetry } from './utils/lazyWithRetry.ts';
 import { isNativeApp } from './utils/platform.ts';
@@ -55,6 +56,10 @@ export default function App() {
     navigateRef.current = navigate;
     pathnameRef.current = location.pathname;
   }, [navigate, location.pathname]);
+
+  useEffect(() => {
+    void notifyNativeStorefrontOtaReady();
+  }, []);
 
   useEffect(() => {
     if (!isNativeApp()) return;

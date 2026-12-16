@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router";
-import { Box, Typography, Container, useTheme, Snackbar, Alert } from "@mui/material";
+import { Badge, Box, Typography, Container, useTheme, Snackbar, Alert } from "@mui/material";
+import { useActiveCarrierOrdersCount } from "../hooks/useActiveCarrierOrdersCount";
 import {
   ShoppingServiceIcon,
   DeliveryServiceIcon,
@@ -31,13 +32,6 @@ const SERVICES: ServiceItem[] = [
     IconComponent: ShoppingServiceIcon,
     path: "/search",
     tintColor: "rgba(249, 115, 22, 0.08)",
-  },
-  {
-    id: "delivery",
-    name: "E-Shopy Rider",
-    IconComponent: DeliveryServiceIcon,
-    path: "/delivery",
-    tintColor: "rgba(16, 185, 129, 0.08)",
   },
   {
     id: "carrier",
@@ -96,6 +90,13 @@ const SERVICES: ServiceItem[] = [
     tintColor: "rgba(225, 29, 72, 0.08)",
   },
   {
+    id: "delivery",
+    name: "E-Shopy Rider",
+    IconComponent: DeliveryServiceIcon,
+    path: "/delivery",
+    tintColor: "rgba(16, 185, 129, 0.08)",
+  },
+  {
     id: "more",
     name: "More",
     IconComponent: MoreServiceIcon,
@@ -109,6 +110,7 @@ export default function QuickServicesGrid() {
   const navigate = useNavigate();
   const isLight = theme.palette.mode === "light";
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const activeCarrierCount = useActiveCarrierOrdersCount();
 
   const handleClick = (service: ServiceItem) => {
     if (service.path && !service.comingSoon) {
@@ -154,6 +156,7 @@ export default function QuickServicesGrid() {
         >
           {SERVICES.map((item) => {
             const Icon = item.IconComponent;
+            const carrierOngoingCount = item.id === "carrier" ? activeCarrierCount : 0;
             return (
               <Box
                 key={item.id}
@@ -195,20 +198,39 @@ export default function QuickServicesGrid() {
                   },
                 }}
               >
-                <Box
-                  className="service-icon-box"
+                <Badge
+                  badgeContent={carrierOngoingCount}
+                  max={99}
+                  invisible={carrierOngoingCount <= 0}
+                  overlap="circular"
                   sx={{
-                    width: { xs: 54, sm: 58, md: 62 },
-                    height: { xs: 54, sm: 58, md: 62 },
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
                     mb: 0.75,
-                    transition: "transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1)",
+                    "& .MuiBadge-badge": {
+                      bgcolor: "#FF7900",
+                      color: "#FFFFFF",
+                      fontWeight: 900,
+                      fontSize: "0.7rem",
+                      minWidth: 20,
+                      height: 20,
+                      border: `2px solid ${isLight ? "#FFFFFF" : "#0B1120"}`,
+                      boxShadow: "0 2px 6px rgba(255, 121, 0, 0.45)",
+                    },
                   }}
                 >
-                  <Icon />
-                </Box>
+                  <Box
+                    className="service-icon-box"
+                    sx={{
+                      width: { xs: 54, sm: 58, md: 62 },
+                      height: { xs: 54, sm: 58, md: 62 },
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      transition: "transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1)",
+                    }}
+                  >
+                    <Icon />
+                  </Box>
+                </Badge>
 
                 <Typography
                   className="service-label"

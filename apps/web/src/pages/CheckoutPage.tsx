@@ -139,7 +139,19 @@ export default function CheckoutPage() {
     isDefault: false,
   });
   const [addressFormError, setAddressFormError] = useState<string | null>(null);
+  const [addressFieldErrors, setAddressFieldErrors] = useState<Record<string, string>>({});
   const [isSavingAddress, setIsSavingAddress] = useState(false);
+
+  const duplicateModalLabelError = (() => {
+    const clean = addressForm.label.trim().toLowerCase();
+    if (!clean || !addresses?.length) return '';
+    const conflict = addresses.find((a) => {
+      const id = a.id || (a as any)._id;
+      if (editingAddressId && String(id) === String(editingAddressId)) return false;
+      return (a.label || '').trim().toLowerCase() === clean;
+    });
+    return conflict ? `An address named "${conflict.label}" already exists. Use a different name.` : '';
+  })();
 
   // Auto-populate with customer's registration profile data
   const [shippingAddress, setShippingAddress] = useState({
@@ -207,8 +219,10 @@ export default function CheckoutPage() {
 
   const handleOpenAddAddress = () => {
     setEditingAddressId(null);
+    const usedLabels = new Set(addresses.map((a) => (a.label || '').trim().toLowerCase()));
+    const suggestedLabel = ['Home', 'Work', 'Other'].find((t) => !usedLabels.has(t.toLowerCase())) || '';
     setAddressForm({
-      label: 'Home',
+      label: suggestedLabel,
       name: user?.fullName || user?.name || '',
       phone: user?.mobileNumber || user?.phone || '',
       line1: '',
@@ -219,6 +233,7 @@ export default function CheckoutPage() {
       isDefault: addresses.length === 0,
     });
     setAddressFormError(null);
+    setAddressFieldErrors({});
     setAddressModalOpen(true);
   };
 
@@ -238,6 +253,7 @@ export default function CheckoutPage() {
       isDefault: Boolean(addr.isDefault),
     });
     setAddressFormError(null);
+    setAddressFieldErrors({});
     setAddressModalOpen(true);
   };
 
@@ -245,6 +261,7 @@ export default function CheckoutPage() {
     e.preventDefault();
     setAddressFormError(null);
 
+    const label = addressForm.label.trim();
     const name = addressForm.name.trim();
     const phone = addressForm.phone.trim().replace(/\D/g, '');
     const line1 = addressForm.line1.trim();
@@ -252,18 +269,21 @@ export default function CheckoutPage() {
     const state = addressForm.state.trim();
     const pincode = addressForm.pincode.trim();
 
-    if (!name || !phone || !line1 || !city || !state || !pincode) {
-      setAddressFormError('Please fill in all required fields.');
-      return;
+    const fieldErrors: Record<string, string> = {};
+    if (!label) {
+      fieldErrors.label = 'Address name is required.';
+    } else if (duplicateModalLabelError) {
+      fieldErrors.label = duplicateModalLabelError;
     }
+    if (!name) fieldErrors.name = 'Full name is required.';
+    if (!/^\d{10}$/.test(phone)) fieldErrors.phone = 'Enter a valid 10-digit mobile number.';
+    if (!line1) fieldErrors.line1 = 'Flat, house no., or street is required.';
+    if (!city) fieldErrors.city = 'City is required.';
+    if (!state) fieldErrors.state = 'State is required.';
+    if (!/^\d{6}$/.test(pincode)) fieldErrors.pincode = 'Enter a valid 6-digit PIN code.';
 
-    if (!/^\d{10}$/.test(phone)) {
-      setAddressFormError('Please enter a valid 10-digit mobile number.');
-      return;
-    }
-
-    if (!/^\d{6}$/.test(pincode)) {
-      setAddressFormError('Please enter a valid 6-digit PIN code.');
+    setAddressFieldErrors(fieldErrors);
+    if (Object.keys(fieldErrors).length > 0) {
       return;
     }
 
@@ -271,6 +291,7 @@ export default function CheckoutPage() {
     try {
       const payload = {
         ...addressForm,
+        label,
         name,
         phone,
         line1,
@@ -296,7 +317,13 @@ export default function CheckoutPage() {
       }
       setAddressModalOpen(false);
     } catch (err: any) {
-      setAddressFormError(err.response?.data?.error?.message || 'Failed to save address. Please try again.');
+      const apiErr = err.response?.data?.error;
+      const msg = apiErr?.message || 'Failed to save address. Please try again.';
+      if (apiErr?.field === 'label' || apiErr?.code === 'DUPLICATE_ADDRESS_LABEL') {
+        setAddressFieldErrors((prev) => ({ ...prev, label: msg }));
+      } else {
+        setAddressFormError(msg);
+      }
     } finally {
       setIsSavingAddress(false);
     }
@@ -1550,26 +1577,43 @@ export default function CheckoutPage() {
               {/* Address Type / Label Selection */}
               <Box>
                 <Typography variant="caption" fontWeight={700} color="text.secondary" sx={{ display: 'block', mb: 1 }}>
-                  ADDRESS TYPE
+                  ADDRESS NAME
                 </Typography>
-                <Stack direction="row" spacing={1}>
+                <Stack direction="row" spacing={1} sx={{ mb: 1.5 }}>
                   {['Home', 'Work', 'Other'].map((type) => (
                     <Chip
                       key={type}
                       label={type}
                       clickable
-                      onClick={() => setAddressForm((f) => ({ ...f, label: type }))}
+                      onClick={() => {
+                        setAddressForm((f) => ({ ...f, label: type }));
+                        setAddressFieldErrors((prev) => ({ ...prev, label: '' }));
+                      }}
                       sx={{
                         fontWeight: 700,
-                        bgcolor: addressForm.label === type ? '#FF7900' : 'action.hover',
-                        color: addressForm.label === type ? '#fff' : 'text.primary',
+                        bgcolor: addressForm.label.trim().toLowerCase() === type.toLowerCase() ? '#FF7900' : 'action.hover',
+                        color: addressForm.label.trim().toLowerCase() === type.toLowerCase() ? '#fff' : 'text.primary',
                         '&:hover': {
-                          bgcolor: addressForm.label === type ? '#E85D04' : 'action.selected',
+                          bgcolor: addressForm.label.trim().toLowerCase() === type.toLowerCase() ? '#E85D04' : 'action.selected',
                         },
                       }}
                     />
                   ))}
                 </Stack>
+                <TextField
+                  label="Address Name (must be unique)"
+                  required
+                  fullWidth
+                  size="small"
+                  value={addressForm.label}
+                  onChange={(e) => {
+                    setAddressForm({ ...addressForm, label: e.target.value });
+                    setAddressFieldErrors((prev) => ({ ...prev, label: '' }));
+                  }}
+                  placeholder="e.g. Home, Office, Parents House"
+                  error={Boolean(addressFieldErrors.label || duplicateModalLabelError)}
+                  helperText={addressFieldErrors.label || duplicateModalLabelError || 'Each saved address needs a unique name'}
+                />
               </Box>
 
               <Grid container spacing={2}>
@@ -1580,7 +1624,12 @@ export default function CheckoutPage() {
                     fullWidth
                     size="small"
                     value={addressForm.name}
-                    onChange={(e) => setAddressForm({ ...addressForm, name: e.target.value })}
+                    onChange={(e) => {
+                      setAddressForm({ ...addressForm, name: e.target.value });
+                      setAddressFieldErrors((prev) => ({ ...prev, name: '' }));
+                    }}
+                    error={Boolean(addressFieldErrors.name)}
+                    helperText={addressFieldErrors.name}
                   />
                 </Grid>
                 <Grid item xs={12} sm={6}>
@@ -1590,8 +1639,13 @@ export default function CheckoutPage() {
                     fullWidth
                     size="small"
                     value={addressForm.phone}
-                    onChange={(e) => setAddressForm({ ...addressForm, phone: e.target.value })}
+                    onChange={(e) => {
+                      setAddressForm({ ...addressForm, phone: e.target.value.replace(/\D/g, '').slice(0, 10) });
+                      setAddressFieldErrors((prev) => ({ ...prev, phone: '' }));
+                    }}
                     placeholder="10-digit mobile number"
+                    error={Boolean(addressFieldErrors.phone)}
+                    helperText={addressFieldErrors.phone}
                   />
                 </Grid>
                 <Grid item xs={12}>
@@ -1601,8 +1655,13 @@ export default function CheckoutPage() {
                     fullWidth
                     size="small"
                     value={addressForm.line1}
-                    onChange={(e) => setAddressForm({ ...addressForm, line1: e.target.value })}
+                    onChange={(e) => {
+                      setAddressForm({ ...addressForm, line1: e.target.value });
+                      setAddressFieldErrors((prev) => ({ ...prev, line1: '' }));
+                    }}
                     placeholder="e.g. Flat 301, Tower B"
+                    error={Boolean(addressFieldErrors.line1)}
+                    helperText={addressFieldErrors.line1}
                   />
                 </Grid>
                 <Grid item xs={12}>
@@ -1622,7 +1681,12 @@ export default function CheckoutPage() {
                     fullWidth
                     size="small"
                     value={addressForm.city}
-                    onChange={(e) => setAddressForm({ ...addressForm, city: e.target.value })}
+                    onChange={(e) => {
+                      setAddressForm({ ...addressForm, city: e.target.value });
+                      setAddressFieldErrors((prev) => ({ ...prev, city: '' }));
+                    }}
+                    error={Boolean(addressFieldErrors.city)}
+                    helperText={addressFieldErrors.city}
                   />
                 </Grid>
                 <Grid item xs={12} sm={4}>
@@ -1632,7 +1696,12 @@ export default function CheckoutPage() {
                     fullWidth
                     size="small"
                     value={addressForm.state}
-                    onChange={(e) => setAddressForm({ ...addressForm, state: e.target.value })}
+                    onChange={(e) => {
+                      setAddressForm({ ...addressForm, state: e.target.value });
+                      setAddressFieldErrors((prev) => ({ ...prev, state: '' }));
+                    }}
+                    error={Boolean(addressFieldErrors.state)}
+                    helperText={addressFieldErrors.state}
                   />
                 </Grid>
                 <Grid item xs={12} sm={4}>
@@ -1642,7 +1711,12 @@ export default function CheckoutPage() {
                     fullWidth
                     size="small"
                     value={addressForm.pincode}
-                    onChange={(e) => setAddressForm({ ...addressForm, pincode: e.target.value })}
+                    onChange={(e) => {
+                      setAddressForm({ ...addressForm, pincode: e.target.value.replace(/\D/g, '').slice(0, 6) });
+                      setAddressFieldErrors((prev) => ({ ...prev, pincode: '' }));
+                    }}
+                    error={Boolean(addressFieldErrors.pincode)}
+                    helperText={addressFieldErrors.pincode}
                   />
                 </Grid>
               </Grid>

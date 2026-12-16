@@ -44,6 +44,7 @@ function parseArgs(argv) {
     dryRun: false,
     skipBuild: false,
     useLocal: false,
+    otaOnly: false,
     target: '',
   };
 
@@ -57,6 +58,8 @@ function parseArgs(argv) {
       options.useLocal = true;
     } else if (arg === '--remote') {
       options.useLocal = false;
+    } else if (arg === '--ota-only') {
+      options.otaOnly = true;
     } else if (arg === '--app') {
       const value = argv[i + 1];
       if (!value || !(value in APP_CONFIGS)) {
@@ -102,6 +105,7 @@ function printUsage() {
 
 Options:
   --app <delivery|web>   Target app to build & upload (default: delivery)
+  --ota-only             For web: build & upload silent OTA web bundle zip instead of APK
   --dry-run              Show resolved paths and commands without building or uploading
   --skip-build           Skip Vite build, Capacitor sync, and Gradle build; upload existing APK
   --local                Upload to Wrangler local R2 simulator instead of remote Cloudflare R2
@@ -463,7 +467,86 @@ function main() {
     ? `v${versionInfo.versionName} (versionCode ${versionInfo.versionCode})`
     : 'unknown version';
 
-  console.log(`${appCfg.label} APK Push — ${versionLabel}`);
+  console.log(`${appCfg.label} ${options.otaOnly ? 'OTA Push' : 'APK Push'} — ${versionLabel}`);
+
+  const wrangler = resolveWrangler();
+  const r2ModeFlag = options.useLocal ? '--local' : '--remote';
+
+  if (options.otaOnly) {
+    if (options.app !== 'web') {
+      throw new Error('--ota-only is currently supported for --app web only.');
+    }
+    const pnpmCmd = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+    if (!options.skipBuild) {
+      runStep('Step 1/4: Build Storefront Web Bundle (Vite)', pnpmCmd, ['run', 'build'], {
+        cwd: appCfg.appDir,
+        env: { NODE_OPTIONS: '--max-old-space-size=4096' },
+        dryRun: options.dryRun,
+      });
+    }
+    const distDir = path.join(appCfg.appDir, 'dist');
+    if (!options.dryRun && !fs.existsSync(path.join(distDir, 'index.html'))) {
+      throw new Error(`Missing built storefront bundle at ${distDir}`);
+    }
+
+    const webBuild = Math.floor(Date.now() / 1000);
+    const zipFilename = `Eshopy-ota-${webBuild}.zip`;
+    const zipPath = path.join(os.tmpdir(), zipFilename);
+    const r2ZipTarget = `android-releases/${zipFilename}`;
+    const webVersion = versionInfo ? `${versionInfo.versionName}+${webBuild}` : `ota-${webBuild}`;
+    const minNativeVersionCode = versionInfo ? Number.parseInt(versionInfo.versionCode, 10) || 1 : 1;
+
+    if (!options.dryRun && fs.existsSync(zipPath)) {
+      fs.unlinkSync(zipPath);
+    }
+
+    if (process.platform === 'win32') {
+      runStep(
+        'Step 2/4: Package Silent OTA Bundle Zip',
+        'powershell.exe',
+        ['-NoProfile', '-Command', `Compress-Archive -Path '${distDir}\\*' -DestinationPath '${zipPath}' -Force`],
+        { cwd: REPO_ROOT, dryRun: options.dryRun },
+      );
+    } else {
+      runStep('Step 2/4: Package Silent OTA Bundle Zip', 'zip', ['-r', '-q', zipPath, '.'], {
+        cwd: distDir,
+        dryRun: options.dryRun,
+      });
+    }
+
+    runStep(
+      `Step 3/4: Upload OTA Bundle to R2 (${r2ZipTarget})`,
+      wrangler.command,
+      [...wrangler.baseArgs, 'r2', 'object', 'put', r2ZipTarget, '--file', zipPath, r2ModeFlag, '--content-type', 'application/zip'],
+      { cwd: REPO_ROOT, dryRun: options.dryRun },
+    );
+
+    const manifestTarget = 'android-releases/Eshopy-release.json';
+    const manifestPath = path.join(os.tmpdir(), 'Eshopy-release.json');
+    const manifestPayload = {
+      appId: 'biz.eshopy.app',
+      versionName: versionInfo?.versionName || '1.0',
+      versionCode: minNativeVersionCode,
+      apkUrl: 'https://pub-2672d8e5cfda4a9193da020fa13dc9ac.r2.dev/Eshopy.apk',
+      webBuild,
+      webVersion,
+      minNativeVersionCode,
+      webBundleUrl: `https://pub-2672d8e5cfda4a9193da020fa13dc9ac.r2.dev/${zipFilename}`,
+      updatedAt: new Date().toISOString(),
+    };
+    if (!options.dryRun) {
+      fs.writeFileSync(manifestPath, JSON.stringify(manifestPayload, null, 2), 'utf8');
+    }
+    runStep(
+      `Step 4/4: Update Release Manifest (${manifestTarget})`,
+      wrangler.command,
+      [...wrangler.baseArgs, 'r2', 'object', 'put', manifestTarget, '--file', manifestPath, r2ModeFlag, '--content-type', 'application/json'],
+      { cwd: REPO_ROOT, dryRun: options.dryRun },
+    );
+
+    console.log(options.dryRun ? '\nDry run complete.' : `\nDone! Uploaded silent OTA build #${webBuild} (${webVersion}) to R2.`);
+    return;
+  }
 
   let apkPath = path.join(releaseDir, 'app-release.apk');
   if (options.skipBuild) {
@@ -480,8 +563,6 @@ function main() {
     console.log(`APK ready: ${apkPath} (${sizeMb} MB)`);
   }
 
-  const wrangler = resolveWrangler();
-  const r2ModeFlag = options.useLocal ? '--local' : '--remote';
   const r2Args = [
     ...wrangler.baseArgs,
     'r2',
@@ -508,6 +589,10 @@ function main() {
       versionName: versionInfo.versionName,
       versionCode: Number.parseInt(versionInfo.versionCode, 10) || 1,
       apkUrl: 'https://pub-2672d8e5cfda4a9193da020fa13dc9ac.r2.dev/Eshopy.apk',
+      webBuild: 0,
+      webVersion: '',
+      minNativeVersionCode: 0,
+      webBundleUrl: '',
       updatedAt: new Date().toISOString(),
     };
     if (!options.dryRun) {

@@ -319,10 +319,40 @@ export async function getAddresses(req: Request, res: Response, next: NextFuncti
   }
 }
 
+async function findDuplicateAddressLabel(
+  userId: string,
+  rawLabel: unknown,
+  excludeId?: string,
+): Promise<string | null> {
+  const cleanLabel = typeof rawLabel === 'string' ? rawLabel.trim() : '';
+  if (!cleanLabel) return null;
+  const normalized = cleanLabel.toLowerCase();
+  const existing = await Address.find({ userId }).select('_id label').lean();
+  const conflict = existing.find((addr) => {
+    if (excludeId && String(addr._id) === String(excludeId)) return false;
+    return String(addr.label || '').trim().toLowerCase() === normalized;
+  });
+  return conflict ? cleanLabel : null;
+}
+
 export async function createAddress(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const userId = req.user!.userId;
     const { label, name, phone, line1, line2, city, state, pincode, country, isDefault } = req.body;
+    const cleanLabel = typeof label === 'string' && label.trim() ? label.trim() : 'Home';
+
+    const duplicateLabel = await findDuplicateAddressLabel(userId, cleanLabel);
+    if (duplicateLabel) {
+      res.status(409).json({
+        success: false,
+        error: {
+          code: 'DUPLICATE_ADDRESS_LABEL',
+          field: 'label',
+          message: `An address named "${duplicateLabel}" already exists. Please choose a different name.`,
+        },
+      });
+      return;
+    }
 
     const count = await Address.countDocuments({ userId });
     const makeDefault = isDefault || count === 0;
@@ -333,7 +363,7 @@ export async function createAddress(req: Request, res: Response, next: NextFunct
 
     const address = await Address.create({
       userId,
-      label,
+      label: cleanLabel,
       name,
       phone,
       line1,
@@ -363,13 +393,27 @@ export async function updateAddress(req: Request, res: Response, next: NextFunct
       return;
     }
 
+    const cleanLabel = typeof label === 'string' && label.trim() ? label.trim() : existing.label || 'Home';
+    const duplicateLabel = await findDuplicateAddressLabel(userId, cleanLabel, String(id));
+    if (duplicateLabel) {
+      res.status(409).json({
+        success: false,
+        error: {
+          code: 'DUPLICATE_ADDRESS_LABEL',
+          field: 'label',
+          message: `An address named "${duplicateLabel}" already exists. Please choose a different name.`,
+        },
+      });
+      return;
+    }
+
     if (isDefault) {
       await Address.updateMany({ userId }, { isDefault: false });
     }
 
     const updated = await Address.findOneAndUpdate(
       { _id: id, userId },
-      { $set: { label, name, phone, line1, line2, city, state, pincode, country, ...(isDefault !== undefined && { isDefault }) } },
+      { $set: { label: cleanLabel, name, phone, line1, line2, city, state, pincode, country, ...(isDefault !== undefined && { isDefault }) } },
       { new: true },
     );
 

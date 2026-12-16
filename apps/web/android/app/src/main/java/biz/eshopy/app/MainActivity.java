@@ -71,9 +71,11 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO);
+        AppUpdatePlugin.prepareOtaBeforeBridgeLoad(this);
         registerPlugin(AppUpdatePlugin.class);
         registerPlugin(StorefrontPermissionsPlugin.class);
         super.onCreate(savedInstanceState);
+        AppUpdatePlugin.startBootWatchdog(getApplicationContext(), getBridge());
 
         Window window = getWindow();
         WindowCompat.setDecorFitsSystemWindows(window, true);

@@ -269,6 +269,7 @@ export default function AccountPage() {
     isDefault: false,
   });
   const [showAddAddress, setShowAddAddress] = useState(false);
+  const [addressFormErrors, setAddressFormErrors] = useState<Record<string, string>>({});
 
   // DPDP Act 2023: Customer Personal Data Deletion Request State
   const [isDeletionDialogOpen, setIsDeletionDialogOpen] = useState(false);
@@ -356,6 +357,13 @@ export default function AccountPage() {
       }
     },
   });
+
+  const duplicateLabelMessage = (() => {
+    const clean = newAddress.label.trim().toLowerCase();
+    if (!clean || !addresses?.length) return '';
+    const conflict = addresses.find((a) => (a.label || '').trim().toLowerCase() === clean);
+    return conflict ? `An address named "${conflict.label}" already exists. Use a different name.` : '';
+  })();
 
   // Profile Picture Upload Handler
   const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -559,10 +567,15 @@ export default function AccountPage() {
 
   const addAddressMutation = useMutation({
     mutationFn: async () => {
-      await api.post('/addresses', newAddress);
+      await api.post('/addresses', {
+        ...newAddress,
+        label: newAddress.label.trim(),
+        phone: (newAddress.phone || userPhone || '').replace(/\D/g, ''),
+      });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['my-addresses'] });
+      setAddressFormErrors({});
       setNewAddress({
         label: 'Home',
         name: effectiveUser?.fullName || effectiveUser?.name || '',
@@ -576,7 +589,40 @@ export default function AccountPage() {
       });
       setShowAddAddress(false);
     },
+    onError: (err: any) => {
+      const apiErr = err?.response?.data?.error;
+      const msg = apiErr?.message || 'Failed to save address. Please check your details.';
+      const field = apiErr?.field || (apiErr?.code === 'DUPLICATE_ADDRESS_LABEL' ? 'label' : 'submit');
+      setAddressFormErrors((prev) => ({ ...prev, [field]: msg }));
+    },
   });
+
+  const handleSaveNewAddress = () => {
+    const errors: Record<string, string> = {};
+    const label = newAddress.label.trim();
+    const name = newAddress.name.trim();
+    const phone = (newAddress.phone || userPhone || '').replace(/\D/g, '');
+    const line1 = newAddress.line1.trim();
+    const city = newAddress.city.trim();
+    const state = newAddress.state.trim();
+    const pincode = newAddress.pincode.trim();
+
+    if (!label) {
+      errors.label = 'Address name is required.';
+    } else if (duplicateLabelMessage) {
+      errors.label = duplicateLabelMessage;
+    }
+    if (!name) errors.name = 'Recipient name is required.';
+    if (!/^\d{10}$/.test(phone)) errors.phone = 'Enter a valid 10-digit mobile number.';
+    if (!line1) errors.line1 = 'Flat, house no., or street is required.';
+    if (!city) errors.city = 'City is required.';
+    if (!state) errors.state = 'State is required.';
+    if (!/^\d{6}$/.test(pincode)) errors.pincode = 'Enter a valid 6-digit PIN code.';
+
+    setAddressFormErrors(errors);
+    if (Object.keys(errors).length > 0) return;
+    addAddressMutation.mutate();
+  };
 
   const deleteAddressMutation = useMutation({
     mutationFn: async (id: string) => {
@@ -1629,7 +1675,16 @@ export default function AccountPage() {
                   size="small"
                   variant={showAddAddress ? 'outlined' : 'contained'}
                   startIcon={showAddAddress ? undefined : <AddIcon />}
-                  onClick={() => setShowAddAddress(!showAddAddress)}
+                  onClick={() => {
+                    const nextOpening = !showAddAddress;
+                    setAddressFormErrors({});
+                    if (nextOpening) {
+                      const used = new Set((addresses || []).map((a) => (a.label || '').trim().toLowerCase()));
+                      const suggested = ['Home', 'Work', 'Other'].find((l) => !used.has(l.toLowerCase())) || '';
+                      setNewAddress((prev) => ({ ...prev, label: suggested }));
+                    }
+                    setShowAddAddress(nextOpening);
+                  }}
                   sx={{
                     bgcolor: showAddAddress ? 'transparent' : '#FF7900',
                     color: showAddAddress ? '#64748B' : '#FFFFFF',
@@ -1665,28 +1720,62 @@ export default function AccountPage() {
                   </Typography>
 
                   <Grid container spacing={2}>
+                    <Grid item xs={12}>
+                      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75, mb: 1.25 }}>
+                        {['Home', 'Work', 'Other'].map((preset) => (
+                          <Chip
+                            key={preset}
+                            label={preset}
+                            size="small"
+                            clickable
+                            onClick={() => {
+                              setNewAddress({ ...newAddress, label: preset });
+                              setAddressFormErrors((prev) => ({ ...prev, label: '' }));
+                            }}
+                            sx={{
+                              fontWeight: 700,
+                              bgcolor: newAddress.label.trim().toLowerCase() === preset.toLowerCase() ? '#FF7900' : '#FFFFFF',
+                              color: newAddress.label.trim().toLowerCase() === preset.toLowerCase() ? '#FFFFFF' : '#334155',
+                              border: '1px solid',
+                              borderColor: newAddress.label.trim().toLowerCase() === preset.toLowerCase() ? '#FF7900' : '#CBD5E1',
+                              '&:hover': {
+                                bgcolor: newAddress.label.trim().toLowerCase() === preset.toLowerCase() ? '#E06B00' : '#F1F5F9',
+                              },
+                            }}
+                          />
+                        ))}
+                      </Box>
+                    </Grid>
                     <Grid item xs={12} sm={4}>
                       <TextField
-                        select
-                        label="Address Type"
+                        label="Address Name"
+                        required
                         fullWidth
                         size="small"
                         value={newAddress.label}
-                        onChange={(e) => setNewAddress({ ...newAddress, label: e.target.value })}
-                      >
-                        <MenuItem value="Home">Home</MenuItem>
-                        <MenuItem value="Work">Work</MenuItem>
-                        <MenuItem value="Other">Other</MenuItem>
-                      </TextField>
+                        onChange={(e) => {
+                          setNewAddress({ ...newAddress, label: e.target.value });
+                          setAddressFormErrors((prev) => ({ ...prev, label: '' }));
+                        }}
+                        placeholder="e.g. Home, Office, Mom's House"
+                        error={Boolean(addressFormErrors.label || duplicateLabelMessage)}
+                        helperText={addressFormErrors.label || duplicateLabelMessage || 'Must be a unique name'}
+                      />
                     </Grid>
                     <Grid item xs={12} sm={8}>
                       <TextField
                         label="Recipient Name"
+                        required
                         fullWidth
                         size="small"
                         value={newAddress.name}
-                        onChange={(e) => setNewAddress({ ...newAddress, name: e.target.value })}
+                        onChange={(e) => {
+                          setNewAddress({ ...newAddress, name: e.target.value });
+                          setAddressFormErrors((prev) => ({ ...prev, name: '' }));
+                        }}
                         placeholder="Full name of receiver"
+                        error={Boolean(addressFormErrors.name)}
+                        helperText={addressFormErrors.name}
                       />
                     </Grid>
                     <Grid item xs={12}>
@@ -1699,19 +1788,27 @@ export default function AccountPage() {
                         onChange={(e) => {
                           const cleanDigits = e.target.value.replace(/\D/g, '').slice(0, 10);
                           setNewAddress({ ...newAddress, phone: cleanDigits });
+                          setAddressFormErrors((prev) => ({ ...prev, phone: '' }));
                         }}
                         placeholder="10-digit mobile number"
-                        helperText="Used for delivery notifications and SMS updates"
+                        error={Boolean(addressFormErrors.phone)}
+                        helperText={addressFormErrors.phone || 'Used for delivery notifications and SMS updates'}
                       />
                     </Grid>
                     <Grid item xs={12}>
                       <TextField
                         label="Flat, House no., Building, Apartment"
+                        required
                         fullWidth
                         size="small"
                         value={newAddress.line1}
-                        onChange={(e) => setNewAddress({ ...newAddress, line1: e.target.value })}
+                        onChange={(e) => {
+                          setNewAddress({ ...newAddress, line1: e.target.value });
+                          setAddressFormErrors((prev) => ({ ...prev, line1: '' }));
+                        }}
                         placeholder="Street address line 1"
+                        error={Boolean(addressFormErrors.line1)}
+                        helperText={addressFormErrors.line1}
                       />
                     </Grid>
                     <Grid item xs={12}>
@@ -1727,36 +1824,61 @@ export default function AccountPage() {
                     <Grid item xs={12} sm={4}>
                       <TextField
                         label="City"
+                        required
                         fullWidth
                         size="small"
                         value={newAddress.city}
-                        onChange={(e) => setNewAddress({ ...newAddress, city: e.target.value })}
+                        onChange={(e) => {
+                          setNewAddress({ ...newAddress, city: e.target.value });
+                          setAddressFormErrors((prev) => ({ ...prev, city: '' }));
+                        }}
+                        error={Boolean(addressFormErrors.city)}
+                        helperText={addressFormErrors.city}
                       />
                     </Grid>
                     <Grid item xs={12} sm={4}>
                       <TextField
                         label="State"
+                        required
                         fullWidth
                         size="small"
                         value={newAddress.state}
-                        onChange={(e) => setNewAddress({ ...newAddress, state: e.target.value })}
+                        onChange={(e) => {
+                          setNewAddress({ ...newAddress, state: e.target.value });
+                          setAddressFormErrors((prev) => ({ ...prev, state: '' }));
+                        }}
+                        error={Boolean(addressFormErrors.state)}
+                        helperText={addressFormErrors.state}
                       />
                     </Grid>
                     <Grid item xs={12} sm={4}>
                       <TextField
                         label="Pincode"
+                        required
                         fullWidth
                         size="small"
                         value={newAddress.pincode}
-                        onChange={(e) => setNewAddress({ ...newAddress, pincode: e.target.value })}
+                        onChange={(e) => {
+                          setNewAddress({ ...newAddress, pincode: e.target.value.replace(/\D/g, '').slice(0, 6) });
+                          setAddressFormErrors((prev) => ({ ...prev, pincode: '' }));
+                        }}
+                        error={Boolean(addressFormErrors.pincode)}
+                        helperText={addressFormErrors.pincode}
                       />
                     </Grid>
+                    {addressFormErrors.submit && (
+                      <Grid item xs={12}>
+                        <Typography variant="caption" color="error" fontWeight={600}>
+                          {addressFormErrors.submit}
+                        </Typography>
+                      </Grid>
+                    )}
                     <Grid item xs={12}>
                       <Button
                         variant="contained"
                         fullWidth
-                        disabled={!newAddress.line1.trim() || !newAddress.name.trim() || addAddressMutation.isPending}
-                        onClick={() => addAddressMutation.mutate()}
+                        disabled={addAddressMutation.isPending}
+                        onClick={handleSaveNewAddress}
                         sx={{
                           bgcolor: '#FF7900',
                           color: '#FFFFFF',
