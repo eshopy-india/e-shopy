@@ -33,6 +33,7 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ identifier?: string; password?: string }>({});
 
   useEffect(() => {
     if (isAuthenticated) {
@@ -43,9 +44,11 @@ export default function LoginPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-
-    if (!identifier.trim() || !password) {
-      setError('Enter your Partner ID / Mobile Number and password.');
+    const nextErrors: { identifier?: string; password?: string } = {};
+    if (!identifier.trim()) nextErrors.identifier = 'Enter your Partner ID, Mobile Number, or Email.';
+    if (!password) nextErrors.password = 'Enter your password.';
+    setFieldErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
       return;
     }
 
@@ -118,14 +121,20 @@ export default function LoginPage() {
             </Alert>
           )}
 
-          <Box component="form" onSubmit={handleSubmit}>
+          <Box component="form" onSubmit={handleSubmit} noValidate>
             <Stack spacing={2.25}>
               <TextField
                 fullWidth
                 label="Partner ID, Mobile, or Email"
                 placeholder="e.g. DLV00001 or 9876543210"
                 value={identifier}
-                onChange={(e) => setIdentifier(e.target.value)}
+                error={Boolean(fieldErrors.identifier || error)}
+                helperText={fieldErrors.identifier}
+                onChange={(e) => {
+                  setFieldErrors((prev) => ({ ...prev, identifier: undefined }));
+                  setError(null);
+                  setIdentifier(e.target.value);
+                }}
                 autoFocus
               />
 
@@ -134,7 +143,13 @@ export default function LoginPage() {
                 type={showPassword ? 'text' : 'password'}
                 label="Password"
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                error={Boolean(fieldErrors.password || error)}
+                helperText={fieldErrors.password}
+                onChange={(e) => {
+                  setFieldErrors((prev) => ({ ...prev, password: undefined }));
+                  setError(null);
+                  setPassword(e.target.value);
+                }}
                 InputProps={{
                   endAdornment: (
                     <InputAdornment position="end">

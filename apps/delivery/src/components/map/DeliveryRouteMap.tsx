@@ -3,7 +3,12 @@ import type maplibreglTypes from 'maplibre-gl';
 import { Box, Button, Stack, Typography } from '@mui/material';
 import { Navigation as NavigationIcon } from '@mui/icons-material';
 import type { DeliveryGeoPoint, DeliveryStopLocation } from '@ornate/types';
-import { buildGoogleMapsDirectionUrl, geocodeStopAddress } from '../../utils/navigation';
+import {
+  buildGoogleMapsDirectionUrl,
+  calculateStopDistanceMeters,
+  geocodeStopAddress,
+  isBroadCountryCentroid,
+} from '../../utils/navigation';
 
 function getMapLibre(): typeof maplibreglTypes | undefined {
   return (window as unknown as { maplibregl?: typeof maplibreglTypes }).maplibregl;
@@ -14,6 +19,8 @@ interface DeliveryRouteMapProps {
   dropLocation: DeliveryStopLocation;
   riderLocation?: DeliveryGeoPoint | null;
   showDrop?: boolean;
+  taskType?: 'ecommerce' | 'carrier';
+  onPickupCoordsResolved?: (coords: { lat: number; lng: number } | null) => void;
   onDropCoordsResolved?: (coords: { lat: number; lng: number } | null) => void;
   height?: number;
 }
@@ -53,14 +60,26 @@ export default function DeliveryRouteMap({
   dropLocation,
   riderLocation,
   showDrop = false,
+  taskType = 'ecommerce',
+  onPickupCoordsResolved,
   onDropCoordsResolved,
   height = 228,
 }: DeliveryRouteMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibreglTypes.Map | null>(null);
   const riderMarkerRef = useRef<maplibreglTypes.Marker | null>(null);
+  const lastRoutedRiderRef = useRef<{ lat: number; lng: number } | null>(null);
+  const [resolvedPickupCoords, setResolvedPickupCoords] = useState<{ lat: number; lng: number } | null>(
+    typeof pickupLocation.lat === 'number' &&
+      typeof pickupLocation.lng === 'number' &&
+      !isBroadCountryCentroid(pickupLocation.lat, pickupLocation.lng)
+      ? { lat: pickupLocation.lat, lng: pickupLocation.lng }
+      : null,
+  );
   const [resolvedDropCoords, setResolvedDropCoords] = useState<{ lat: number; lng: number } | null>(
-    typeof dropLocation.lat === 'number' && typeof dropLocation.lng === 'number'
+    typeof dropLocation.lat === 'number' &&
+      typeof dropLocation.lng === 'number' &&
+      !isBroadCountryCentroid(dropLocation.lat, dropLocation.lng)
       ? { lat: dropLocation.lat, lng: dropLocation.lng }
       : null,
   );
@@ -71,19 +90,54 @@ export default function DeliveryRouteMap({
   } | null>(null);
 
   useEffect(() => {
+    if (
+      typeof pickupLocation.lat === 'number' &&
+      typeof pickupLocation.lng === 'number' &&
+      !isBroadCountryCentroid(pickupLocation.lat, pickupLocation.lng)
+    ) {
+      const exact = { lat: pickupLocation.lat, lng: pickupLocation.lng };
+      setResolvedPickupCoords(exact);
+      onPickupCoordsResolved?.(exact);
+      return;
+    }
+    const controller = new AbortController();
+    geocodeStopAddress({ ...pickupLocation, lat: undefined, lng: undefined }, controller.signal).then(
+      (coords) => {
+        if (!controller.signal.aborted && coords) {
+          setResolvedPickupCoords(coords);
+          onPickupCoordsResolved?.(coords);
+        }
+      },
+    );
+    return () => controller.abort();
+  }, [
+    pickupLocation.lat,
+    pickupLocation.lng,
+    pickupLocation.line1,
+    pickupLocation.city,
+    pickupLocation.state,
+    pickupLocation.pincode,
+    onPickupCoordsResolved,
+  ]);
+
+  useEffect(() => {
     if (!showDrop) {
       setResolvedDropCoords(null);
       onDropCoordsResolved?.(null);
       return;
     }
-    if (typeof dropLocation.lat === 'number' && typeof dropLocation.lng === 'number') {
+    if (
+      typeof dropLocation.lat === 'number' &&
+      typeof dropLocation.lng === 'number' &&
+      !isBroadCountryCentroid(dropLocation.lat, dropLocation.lng)
+    ) {
       const exact = { lat: dropLocation.lat, lng: dropLocation.lng };
       setResolvedDropCoords(exact);
       onDropCoordsResolved?.(exact);
       return;
     }
     const controller = new AbortController();
-    geocodeStopAddress(dropLocation, controller.signal).then((coords) => {
+    geocodeStopAddress({ ...dropLocation, lat: undefined, lng: undefined }, controller.signal).then((coords) => {
       if (!controller.signal.aborted && coords) {
         setResolvedDropCoords(coords);
         onDropCoordsResolved?.(coords);
@@ -103,12 +157,10 @@ export default function DeliveryRouteMap({
 
   const activeTarget = useMemo(() => {
     if (!showDrop) {
-      return typeof pickupLocation.lat === 'number' && typeof pickupLocation.lng === 'number'
-        ? { lat: pickupLocation.lat, lng: pickupLocation.lng }
-        : null;
+      return resolvedPickupCoords;
     }
     return resolvedDropCoords;
-  }, [showDrop, pickupLocation.lat, pickupLocation.lng, resolvedDropCoords]);
+  }, [showDrop, resolvedPickupCoords, resolvedDropCoords]);
 
   const routeColor = showDrop ? '#059669' : '#EA580C';
 
@@ -116,8 +168,8 @@ export default function DeliveryRouteMap({
     const maplibregl = getMapLibre();
     if (!containerRef.current || !maplibregl) return;
 
-    const centerLng = riderLocation?.lng ?? activeTarget?.lng ?? pickupLocation.lng ?? 77.5946;
-    const centerLat = riderLocation?.lat ?? activeTarget?.lat ?? pickupLocation.lat ?? 12.9716;
+    const centerLng = riderLocation?.lng ?? activeTarget?.lng ?? resolvedPickupCoords?.lng ?? 77.5946;
+    const centerLat = riderLocation?.lat ?? activeTarget?.lat ?? resolvedPickupCoords?.lat ?? 12.9716;
 
     const map = new maplibregl.Map({
       container: containerRef.current,
@@ -132,20 +184,20 @@ export default function DeliveryRouteMap({
     const bounds = new maplibregl.LngLatBounds();
     let pointsCount = 0;
 
-    if (!showDrop && typeof pickupLocation.lat === 'number' && typeof pickupLocation.lng === 'number') {
+    if (!showDrop && resolvedPickupCoords) {
       const el = document.createElement('div');
       el.style.cssText =
         'width:26px;height:26px;border-radius:50%;background:#FF7900;border:2.5px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.28);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:11px;';
       el.textContent = 'P';
       new maplibregl.Marker({ element: el })
-        .setLngLat([pickupLocation.lng, pickupLocation.lat])
+        .setLngLat([resolvedPickupCoords.lng, resolvedPickupCoords.lat])
         .setPopup(
           new maplibregl.Popup({ offset: 16 }).setHTML(
             `<strong>Pickup:</strong> ${pickupLocation.name}<br/>${pickupLocation.city} (${pickupLocation.pincode})`,
           ),
         )
         .addTo(map);
-      bounds.extend([pickupLocation.lng, pickupLocation.lat]);
+      bounds.extend([resolvedPickupCoords.lng, resolvedPickupCoords.lat]);
       pointsCount++;
     }
 
@@ -240,6 +292,7 @@ export default function DeliveryRouteMap({
         setRouteSummary(null);
         return;
       }
+      lastRoutedRiderRef.current = { lat: riderLocation.lat, lng: riderLocation.lng };
 
       const straightCoords: [number, number][] = [
         [riderLocation.lng, riderLocation.lat],
@@ -279,8 +332,8 @@ export default function DeliveryRouteMap({
       mapRef.current = null;
     };
   }, [
-    pickupLocation.lat,
-    pickupLocation.lng,
+    resolvedPickupCoords?.lat,
+    resolvedPickupCoords?.lng,
     pickupLocation.name,
     pickupLocation.city,
     pickupLocation.pincode,
@@ -291,11 +344,76 @@ export default function DeliveryRouteMap({
   ]);
 
   useEffect(() => {
-    if (!mapRef.current || !riderLocation) return;
-    if (riderMarkerRef.current) {
+    const map = mapRef.current;
+    if (!map || !riderLocation) return;
+
+    const maplibregl = getMapLibre();
+    if (!riderMarkerRef.current && maplibregl) {
+      const el = document.createElement('div');
+      el.style.cssText =
+        'width:20px;height:20px;border-radius:50%;background:#2563EB;border:3px solid #fff;box-shadow:0 0 0 4px rgba(37,99,235,0.24);';
+      riderMarkerRef.current = new maplibregl.Marker({ element: el })
+        .setLngLat([riderLocation.lng, riderLocation.lat])
+        .setPopup(new maplibregl.Popup({ offset: 14 }).setText('Your Location'))
+        .addTo(map);
+    } else if (riderMarkerRef.current) {
       riderMarkerRef.current.setLngLat([riderLocation.lng, riderLocation.lat]);
     }
-  }, [riderLocation]);
+
+    if (!activeTarget || !map.isStyleLoaded()) return;
+
+    const movedMeters = lastRoutedRiderRef.current
+      ? calculateStopDistanceMeters(
+          lastRoutedRiderRef.current.lat,
+          lastRoutedRiderRef.current.lng,
+          riderLocation.lat,
+          riderLocation.lng,
+        )
+      : null;
+
+    if (lastRoutedRiderRef.current && movedMeters !== null && movedMeters < 150) {
+      return;
+    }
+
+    lastRoutedRiderRef.current = { lat: riderLocation.lat, lng: riderLocation.lng };
+    const controller = new AbortController();
+    fetchRoadRoute(
+      { lat: riderLocation.lat, lng: riderLocation.lng },
+      activeTarget,
+      controller.signal,
+    ).then((road) => {
+      if (controller.signal.aborted || !mapRef.current) return;
+      const coords: [number, number][] = road
+        ? road.coordinates
+        : [
+            [riderLocation.lng, riderLocation.lat],
+            [activeTarget.lng, activeTarget.lat],
+          ];
+      const existing = mapRef.current.getSource('delivery-route') as
+        | maplibreglTypes.GeoJSONSource
+        | undefined;
+      if (existing) {
+        existing.setData({
+          type: 'Feature',
+          properties: {},
+          geometry: { type: 'LineString', coordinates: coords },
+        });
+      }
+      if (road) {
+        setRouteSummary({
+          distanceKm: road.distanceKm,
+          durationMin: road.durationMin,
+          isRoadRoute: true,
+        });
+      }
+      if (maplibregl) {
+        const b = new maplibregl.LngLatBounds();
+        for (const pt of coords) b.extend(pt);
+        mapRef.current.fitBounds(b, { padding: 48, maxZoom: 15, duration: 250 });
+      }
+    });
+    return () => controller.abort();
+  }, [riderLocation, activeTarget]);
 
   return (
     <Box>
@@ -373,12 +491,16 @@ export default function DeliveryRouteMap({
             variant="contained"
             size="medium"
             component="a"
-            href={buildGoogleMapsDirectionUrl(pickupLocation)}
+            href={buildGoogleMapsDirectionUrl({
+              ...pickupLocation,
+              lat: resolvedPickupCoords?.lat ?? pickupLocation.lat,
+              lng: resolvedPickupCoords?.lng ?? pickupLocation.lng,
+            })}
             target="_blank"
             rel="noopener noreferrer"
             startIcon={<NavigationIcon />}
           >
-            Navigate to Pickup Store
+            {taskType === 'carrier' ? 'Navigate to Pickup' : 'Navigate to Pickup Store'}
           </Button>
         ) : (
           <Button
@@ -387,12 +509,16 @@ export default function DeliveryRouteMap({
             size="medium"
             color="success"
             component="a"
-            href={buildGoogleMapsDirectionUrl(dropLocation)}
+            href={buildGoogleMapsDirectionUrl({
+              ...dropLocation,
+              lat: resolvedDropCoords?.lat ?? dropLocation.lat,
+              lng: resolvedDropCoords?.lng ?? dropLocation.lng,
+            })}
             target="_blank"
             rel="noopener noreferrer"
             startIcon={<NavigationIcon />}
           >
-            Navigate to Customer
+            {taskType === 'carrier' ? 'Navigate to Receiver' : 'Navigate to Customer'}
           </Button>
         )}
       </Stack>

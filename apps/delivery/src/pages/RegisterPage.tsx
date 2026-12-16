@@ -51,6 +51,16 @@ export default function RegisterPage() {
   const [isLocating, setIsLocating] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+
+  const clearFieldError = (key: string) => {
+    setFieldErrors((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
 
   const handleCaptureGps = () => {
     if (!navigator.geolocation) {
@@ -77,6 +87,19 @@ export default function RegisterPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+
+    const errors: Record<string, string> = {};
+    const digits = mobileNumber.replace(/\D/g, '');
+    if (!name.trim()) errors.name = 'Full name is required.';
+    if (digits.length < 10) errors.mobileNumber = 'Enter a valid 10-digit mobile number.';
+    if (password.length < 6) errors.password = 'Password must be at least 6 characters.';
+    if (!vehicleNumber.trim()) errors.vehicleNumber = 'Vehicle registration number is required.';
+    if (!city.trim()) errors.city = 'City is required.';
+    if (!stateName.trim()) errors.state = 'State is required.';
+    if (pincode.trim().length < 6) errors.pincode = 'Enter a 6-digit base pincode.';
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) return;
+
     setIsSubmitting(true);
 
     try {
@@ -131,7 +154,7 @@ export default function RegisterPage() {
             </Alert>
           )}
 
-          <Box component="form" onSubmit={handleSubmit}>
+          <Box component="form" onSubmit={handleSubmit} noValidate>
             <Grid container spacing={2}>
               <Grid item xs={12}>
                 <TextField
@@ -139,7 +162,12 @@ export default function RegisterPage() {
                   required
                   label="Full Name"
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  error={Boolean(fieldErrors.name)}
+                  helperText={fieldErrors.name}
+                  onChange={(e) => {
+                    clearFieldError('name');
+                    setName(e.target.value);
+                  }}
                 />
               </Grid>
               <Grid item xs={12} sm={6}>
@@ -149,7 +177,12 @@ export default function RegisterPage() {
                   label="Mobile Number"
                   placeholder="10-digit mobile"
                   value={mobileNumber}
-                  onChange={(e) => setMobileNumber(e.target.value)}
+                  error={Boolean(fieldErrors.mobileNumber)}
+                  helperText={fieldErrors.mobileNumber}
+                  onChange={(e) => {
+                    clearFieldError('mobileNumber');
+                    setMobileNumber(e.target.value);
+                  }}
                 />
               </Grid>
               <Grid item xs={12} sm={6}>
@@ -168,7 +201,12 @@ export default function RegisterPage() {
                   type="password"
                   label="Password (min 6 chars)"
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  error={Boolean(fieldErrors.password)}
+                  helperText={fieldErrors.password}
+                  onChange={(e) => {
+                    clearFieldError('password');
+                    setPassword(e.target.value);
+                  }}
                 />
               </Grid>
 
@@ -195,7 +233,12 @@ export default function RegisterPage() {
                   label="Vehicle Registration #"
                   placeholder="KA01AB1234"
                   value={vehicleNumber}
-                  onChange={(e) => setVehicleNumber(e.target.value.toUpperCase())}
+                  error={Boolean(fieldErrors.vehicleNumber)}
+                  helperText={fieldErrors.vehicleNumber}
+                  onChange={(e) => {
+                    clearFieldError('vehicleNumber');
+                    setVehicleNumber(e.target.value.toUpperCase());
+                  }}
                 />
               </Grid>
 
@@ -210,13 +253,46 @@ export default function RegisterPage() {
               </Grid>
 
               <Grid item xs={12} sm={4}>
-                <TextField fullWidth required label="City" value={city} onChange={(e) => setCity(e.target.value)} />
+                <TextField
+                  fullWidth
+                  required
+                  label="City"
+                  value={city}
+                  error={Boolean(fieldErrors.city)}
+                  helperText={fieldErrors.city}
+                  onChange={(e) => {
+                    clearFieldError('city');
+                    setCity(e.target.value);
+                  }}
+                />
               </Grid>
               <Grid item xs={12} sm={4}>
-                <TextField fullWidth required label="State" value={stateName} onChange={(e) => setStateName(e.target.value)} />
+                <TextField
+                  fullWidth
+                  required
+                  label="State"
+                  value={stateName}
+                  error={Boolean(fieldErrors.state)}
+                  helperText={fieldErrors.state}
+                  onChange={(e) => {
+                    clearFieldError('state');
+                    setStateName(e.target.value);
+                  }}
+                />
               </Grid>
               <Grid item xs={12} sm={4}>
-                <TextField fullWidth required label="Base Pincode" value={pincode} onChange={(e) => setPincode(e.target.value)} />
+                <TextField
+                  fullWidth
+                  required
+                  label="Base Pincode"
+                  value={pincode}
+                  error={Boolean(fieldErrors.pincode)}
+                  helperText={fieldErrors.pincode}
+                  onChange={(e) => {
+                    clearFieldError('pincode');
+                    setPincode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                  }}
+                />
               </Grid>
 
               <Grid item xs={12}>

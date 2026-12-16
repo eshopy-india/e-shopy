@@ -1,0 +1,20 @@
+{
+  "java.import.gradle.enabled": false,
+  "java.errors.incompleteClasspath.severity": "ignore",
+  "java.import.exclusions": [
+    "**/node_modules/**",
+    "**/.metadata/**",
+    "**/archetype-resources/**",
+    "**/META-INF/maven/**",
+    "**/build/**"
+  ],
+  "java.project.sourcePaths": [
+    "apps/web/android/app/src/main/java",
+    "apps/delivery/android/app/src/main/java"
+  ],
+  "java.project.referencedLibraries": [
+    "C:/Users/abub5/AppData/Local/Android/Sdk/platforms/android-36/android.jar",
+    "apps/web/node_modules/@capacitor/android/capacitor/build/**/*.jar",
+    "apps/delivery/node_modules/@capacitor/android/capacitor/build/**/*.jar"
+  ]
+}

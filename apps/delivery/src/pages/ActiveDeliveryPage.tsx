@@ -12,6 +12,7 @@ import {
   Divider,
   Paper,
   Stack,
+  TextField,
   Typography,
 } from '@mui/material';
 import {
@@ -51,6 +52,7 @@ import {
   formatRupeesFromPaise,
   formatStopAddress,
   isAssignmentDropUnlocked,
+  isBroadCountryCentroid,
 } from '../utils/navigation';
 import {
   markNativeAssignmentHandled,
@@ -100,9 +102,14 @@ export default function ActiveDeliveryPage() {
   const [nudgeVerify, setNudgeVerify] = useState(false);
   const confirmSectionRef = useRef<HTMLDivElement | null>(null);
   const [copiedTarget, setCopiedTarget] = useState<'pickup' | 'drop' | null>(null);
+  const [resolvedPickupCoords, setResolvedPickupCoords] = useState<{ lat: number; lng: number } | null>(
+    null,
+  );
   const [resolvedDropCoords, setResolvedDropCoords] = useState<{ lat: number; lng: number } | null>(
     null,
   );
+  const [carrierPickupOtp, setCarrierPickupOtp] = useState('');
+  const [carrierPickupOtpError, setCarrierPickupOtpError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -129,9 +136,16 @@ export default function ActiveDeliveryPage() {
 
   useEffect(() => {
     setCheckedItems({});
+    setResolvedPickupCoords(null);
     setResolvedDropCoords(null);
     setCopiedTarget(null);
+    setCarrierPickupOtp('');
+    setCarrierPickupOtpError(null);
   }, [assignment?.id]);
+
+  const handlePickupCoordsResolved = useCallback((coords: { lat: number; lng: number } | null) => {
+    setResolvedPickupCoords(coords);
+  }, []);
 
   const handleDropCoordsResolved = useCallback((coords: { lat: number; lng: number } | null) => {
     setResolvedDropCoords(coords);
@@ -147,25 +161,42 @@ export default function ActiveDeliveryPage() {
   };
 
   const progressMutation = useMutation({
-    mutationFn: async (nextStatus: DeliveryAssignmentStatus) => {
+    mutationFn: async (
+      arg: DeliveryAssignmentStatus | { status: DeliveryAssignmentStatus; pickupOtp?: string },
+    ) => {
+      const nextStatus = typeof arg === 'string' ? arg : arg.status;
+      const pickupOtp = typeof arg === 'string' ? undefined : arg.pickupOtp;
       const liveCoords = outletCtx?.geo?.isGpsReady ? outletCtx.geo.coords : null;
       const resp = await api.patch(`/delivery/assignments/${assignment!.id}/status`, {
         status: nextStatus,
         lat: liveCoords?.lat,
         lng: liveCoords?.lng,
+        ...(pickupOtp ? { pickupOtp } : {}),
       });
       return resp.data?.data as DeliveryAssignment;
     },
-    onSuccess: (_updated, nextStatus) => {
+    onSuccess: (_updated, arg) => {
+      const nextStatus = typeof arg === 'string' ? arg : arg.status;
       setActionError(null);
+      setCarrierPickupOtpError(null);
       if (nextStatus === 'picked_up') {
         playConfirmationChime();
       }
       invalidate();
     },
-    onError: (err: unknown) => {
-      const axiosErr = err as { response?: { data?: { error?: { message?: string } } } };
-      setActionError(axiosErr.response?.data?.error?.message || 'Failed to update delivery status.');
+    onError: (err: unknown, arg) => {
+      const nextStatus = typeof arg === 'string' ? arg : arg.status;
+      const axiosErr = err as { response?: { data?: { error?: { code?: string; message?: string } } } };
+      const msg = axiosErr.response?.data?.error?.message || 'Failed to update delivery status.';
+      const code = axiosErr.response?.data?.error?.code;
+      if (
+        nextStatus === 'picked_up' &&
+        (code === 'INVALID_PICKUP_OTP' || code === 'PICKUP_OTP_REQUIRED')
+      ) {
+        setCarrierPickupOtpError(msg);
+      } else {
+        setActionError(msg);
+      }
     },
   });
 
@@ -237,12 +268,25 @@ export default function ActiveDeliveryPage() {
 
   const liveRiderCoords = outletCtx?.geo?.isGpsReady ? outletCtx.geo.coords : null;
   const mapRiderCoords = liveRiderCoords || assignment.lastKnownLocation;
+  const rawPickupSafe =
+    typeof assignment.pickupLocation.lat === 'number' &&
+    typeof assignment.pickupLocation.lng === 'number' &&
+    !isBroadCountryCentroid(assignment.pickupLocation.lat, assignment.pickupLocation.lng);
+  const effectivePickupLocation = {
+    ...assignment.pickupLocation,
+    lat: rawPickupSafe ? assignment.pickupLocation.lat : resolvedPickupCoords?.lat,
+    lng: rawPickupSafe ? assignment.pickupLocation.lng : resolvedPickupCoords?.lng,
+  };
+  const rawDropSafe =
+    typeof assignment.dropLocation.lat === 'number' &&
+    typeof assignment.dropLocation.lng === 'number' &&
+    !isBroadCountryCentroid(assignment.dropLocation.lat, assignment.dropLocation.lng);
   const effectiveDropLocation = {
     ...assignment.dropLocation,
-    lat: assignment.dropLocation.lat ?? resolvedDropCoords?.lat,
-    lng: assignment.dropLocation.lng ?? resolvedDropCoords?.lng,
+    lat: rawDropSafe ? assignment.dropLocation.lat : resolvedDropCoords?.lat,
+    lng: rawDropSafe ? assignment.dropLocation.lng : resolvedDropCoords?.lng,
   };
-  const activeStopCoords = dropUnlocked ? effectiveDropLocation : assignment.pickupLocation;
+  const activeStopCoords = dropUnlocked ? effectiveDropLocation : effectivePickupLocation;
   const displayDistanceKm = calculateStopDistanceKm(
     mapRiderCoords?.lat,
     mapRiderCoords?.lng,
@@ -254,13 +298,13 @@ export default function ActiveDeliveryPage() {
   const pickupBlockReason = evaluateStopGeofence({
     milestone: 'pickup',
     liveRiderCoords,
-    pickupLocation: assignment.pickupLocation,
+    pickupLocation: effectivePickupLocation,
   });
 
   const customerBlockReason = evaluateStopGeofence({
     milestone: 'customer',
     liveRiderCoords,
-    pickupLocation: assignment.pickupLocation,
+    pickupLocation: effectivePickupLocation,
     dropLocation: effectiveDropLocation,
   });
 
@@ -355,7 +399,9 @@ export default function ActiveDeliveryPage() {
               <Typography variant="caption" className="tnum" sx={{ color: '#64748B', fontWeight: 600 }}>
                 {DELIVERY_FEATURE_FLAGS.earnings ? `Payout ${formatRupeesFromPaise(assignment.payoutPaise)}` : ''}
                 {displayDistanceKm !== null
-                  ? `${DELIVERY_FEATURE_FLAGS.earnings ? ' • ' : ''}~${displayDistanceKm} km to ${dropUnlocked ? 'drop' : 'store'}`
+                  ? `${DELIVERY_FEATURE_FLAGS.earnings ? ' • ' : ''}~${displayDistanceKm} km to ${
+                      dropUnlocked ? 'drop' : assignment.taskType === 'carrier' ? 'pickup' : 'store'
+                    }`
                   : ''}
               </Typography>
             )}
@@ -443,6 +489,8 @@ export default function ActiveDeliveryPage() {
             dropLocation={assignment.dropLocation}
             riderLocation={mapRiderCoords}
             showDrop={dropUnlocked}
+            taskType={assignment.taskType}
+            onPickupCoordsResolved={handlePickupCoordsResolved}
             onDropCoordsResolved={handleDropCoordsResolved}
           />
         </Suspense>
@@ -562,35 +610,36 @@ export default function ActiveDeliveryPage() {
               </Typography>
             </Stack>
 
-            {/* Pickup Handover OTP Card (Rider tells this code to Seller at pickup) */}
-            {assignment.status !== 'assigned' && !assignment.pickupOtpVerified && assignment.pickupOtp && (
-              <Paper
-                elevation={0}
-                sx={{
-                  mt: 1.5,
-                  p: 1.5,
-                  borderRadius: 2,
-                  bgcolor: '#EFF6FF',
-                  border: '1.5px solid #93C5FD',
-                  textAlign: 'center',
-                }}
-              >
-                <Typography variant="caption" sx={{ fontWeight: 800, color: '#1E40AF', letterSpacing: '0.06em', display: 'block' }}>
-                  PICKUP HANDOVER PASSCODE
-                </Typography>
-                <Typography
-                  className="tnum"
-                  sx={{ fontSize: '1.75rem', fontWeight: 900, letterSpacing: '0.35em', color: '#0F172A', my: 0.4 }}
+            {/* Pickup Handover OTP Card (Ecommerce only: Rider tells this code to Seller at pickup) */}
+            {assignment.taskType !== 'carrier' &&
+              assignment.status !== 'assigned' &&
+              !assignment.pickupOtpVerified &&
+              assignment.pickupOtp && (
+                <Paper
+                  elevation={0}
+                  sx={{
+                    mt: 1.5,
+                    p: 1.5,
+                    borderRadius: 2,
+                    bgcolor: '#EFF6FF',
+                    border: '1.5px solid #93C5FD',
+                    textAlign: 'center',
+                  }}
                 >
-                  {assignment.pickupOtp}
-                </Typography>
-                <Typography variant="caption" sx={{ color: '#1E3A8A', display: 'block', lineHeight: 1.35 }}>
-                  {assignment.taskType === 'carrier'
-                    ? 'Tell this 4-digit code to the sender at pickup. Sender must confirm handover in E-Shopy Carrier.'
-                    : 'Tell this 4-digit code to the seller at pickup. Seller must confirm it before handing over the parcel.'}
-                </Typography>
-              </Paper>
-            )}
+                  <Typography variant="caption" sx={{ fontWeight: 800, color: '#1E40AF', letterSpacing: '0.06em', display: 'block' }}>
+                    PICKUP HANDOVER PASSCODE
+                  </Typography>
+                  <Typography
+                    className="tnum"
+                    sx={{ fontSize: '1.75rem', fontWeight: 900, letterSpacing: '0.35em', color: '#0F172A', my: 0.4 }}
+                  >
+                    {assignment.pickupOtp}
+                  </Typography>
+                  <Typography variant="caption" sx={{ color: '#1E3A8A', display: 'block', lineHeight: 1.35 }}>
+                    Tell this 4-digit code to the seller at pickup. Seller must confirm it before handing over the parcel.
+                  </Typography>
+                </Paper>
+              )}
 
             {assignment.taskType === 'carrier' && assignment.carrierPackageInfo && (
               <Paper
@@ -965,7 +1014,11 @@ export default function ActiveDeliveryPage() {
               <SwipeToConfirmButton
                 label="Slide When Arrived at Pickup"
                 loadingLabel="Marking Arrived..."
-                helperText="Slide once you reach the store counter."
+                helperText={
+                  assignment.taskType === 'carrier'
+                    ? 'Slide once you reach the sender pickup point.'
+                    : 'Slide once you reach the store counter.'
+                }
                 color="orange"
                 disabled={Boolean(pickupBlockReason)}
                 isLoading={progressMutation.isPending}
@@ -989,6 +1042,64 @@ export default function ActiveDeliveryPage() {
                   onBlockedAttempt={triggerVerifyNudge}
                   onConfirm={() => progressMutation.mutate('picked_up')}
                 />
+              ) : assignment.taskType === 'carrier' ? (
+                <Paper
+                  elevation={0}
+                  sx={{
+                    p: 1.75,
+                    borderRadius: 2.5,
+                    border: '1.5px solid #FF7900',
+                    bgcolor: '#FFFBF7',
+                  }}
+                >
+                  <Typography variant="subtitle2" fontWeight={800} sx={{ color: '#C2410C', mb: 0.4 }}>
+                    Collect Pickup OTP from Sender
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1.25 }}>
+                    Ask {assignment.pickupLocation.name} for the 4-digit Pickup OTP shown in their E-Shopy Carrier app, then enter it below to unlock transit.
+                  </Typography>
+                  <TextField
+                    fullWidth
+                    size="small"
+                    label="4-Digit Sender Pickup OTP"
+                    placeholder="Enter 4-digit OTP"
+                    value={carrierPickupOtp}
+                    error={Boolean(carrierPickupOtpError)}
+                    helperText={carrierPickupOtpError || 'Verify parcel before collecting OTP'}
+                    onChange={(e) => {
+                      setCarrierPickupOtp(e.target.value.replace(/\D/g, '').slice(0, 4));
+                      if (carrierPickupOtpError) setCarrierPickupOtpError(null);
+                    }}
+                    inputProps={{
+                      inputMode: 'numeric',
+                      maxLength: 4,
+                      style: { fontWeight: 800, letterSpacing: '0.28em', fontSize: '1.05rem' },
+                    }}
+                    sx={{ mb: 1.35, bgcolor: '#FFFFFF' }}
+                  />
+                  <Button
+                    fullWidth
+                    variant="contained"
+                    color="success"
+                    disabled={progressMutation.isPending || Boolean(pickupBlockReason)}
+                    onClick={() => {
+                      const clean = carrierPickupOtp.replace(/\D/g, '');
+                      if (clean.length !== 4) {
+                        setCarrierPickupOtpError('Enter the 4-digit Pickup OTP from the sender.');
+                        return;
+                      }
+                      if (!allItemsChecked) {
+                        triggerVerifyNudge();
+                        setCarrierPickupOtpError('Tick the parcel checklist item above first.');
+                        return;
+                      }
+                      progressMutation.mutate({ status: 'picked_up', pickupOtp: clean });
+                    }}
+                    sx={{ py: 1.15, fontWeight: 800 }}
+                  >
+                    {progressMutation.isPending ? 'Verifying Pickup OTP...' : 'Verify OTP & Confirm Pickup'}
+                  </Button>
+                </Paper>
               ) : (
                 <Alert severity="info" sx={{ borderRadius: 2, fontWeight: 600 }}>
                   Show &amp; tell Pickup Passcode <strong>{assignment.pickupOtp || '----'}</strong> to the seller. Once the seller confirms it on their portal, your delivery route will unlock automatically.

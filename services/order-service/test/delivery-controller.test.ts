@@ -82,6 +82,11 @@ vi.mock('../src/models/order.model.js', () => ({
 
 vi.mock('../src/utils/geocode.js', () => ({
   geocodeStopLocation: (...args: unknown[]) => mockGeocodeStopLocation(...args),
+  isBroadCountryCentroid: (lat?: number | null, lng?: number | null) =>
+    typeof lat === 'number' &&
+    typeof lng === 'number' &&
+    Math.abs(lat - 22.3511148) < 0.08 &&
+    Math.abs(lng - 78.6677428) < 0.08,
 }));
 
 vi.mock('../src/utils/notification.client.js', () => ({

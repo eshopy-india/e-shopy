@@ -43,11 +43,13 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<{ mobile?: string; password?: string }>({});
 
   const handleMobileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     // Restrict strictly to digits and maximum 10 numbers
     const cleanDigits = e.target.value.replace(/\D/g, '').slice(0, 10);
     setMobileNumber(cleanDigits);
+    setFieldErrors((prev) => ({ ...prev, mobile: undefined }));
     if (error) setError(null);
   };
 
@@ -55,14 +57,15 @@ export default function LoginPage() {
     e.preventDefault();
     setError(null);
 
-    // 10-digit strict input validation
+    const errors: { mobile?: string; password?: string } = {};
     if (!/^\d{10}$/.test(mobileNumber)) {
-      setError('Please enter a valid 10-digit mobile number.');
-      return;
+      errors.mobile = 'Please enter a valid 10-digit mobile number.';
     }
-
     if (!password) {
-      setError('Please enter your password.');
+      errors.password = 'Please enter your password.';
+    }
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
       return;
     }
 
@@ -171,11 +174,12 @@ export default function LoginPage() {
                 ),
               }}
               helperText={
-                mobileNumber.length > 0 && mobileNumber.length < 10
+                fieldErrors.mobile ||
+                (mobileNumber.length > 0 && mobileNumber.length < 10
                   ? `${mobileNumber.length}/10 digits entered`
-                  : 'Enter 10-digit registered mobile number'
+                  : 'Enter 10-digit registered mobile number')
               }
-              error={mobileNumber.length > 0 && mobileNumber.length < 10}
+              error={Boolean(fieldErrors.mobile || error) || (mobileNumber.length > 0 && mobileNumber.length < 10)}
             />
 
             <TextField
@@ -184,7 +188,13 @@ export default function LoginPage() {
               required
               fullWidth
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              error={Boolean(fieldErrors.password || error)}
+              helperText={fieldErrors.password}
+              onChange={(e) => {
+                setFieldErrors((prev) => ({ ...prev, password: undefined }));
+                if (error) setError(null);
+                setPassword(e.target.value);
+              }}
               InputProps={{
                 endAdornment: (
                   <InputAdornment position="end">
@@ -205,7 +215,7 @@ export default function LoginPage() {
               variant="contained"
               fullWidth
               size="large"
-              disabled={isLoading || mobileNumber.length !== 10 || !password}
+              disabled={isLoading}
               sx={{
                 py: 1.5,
                 borderRadius: '8px',

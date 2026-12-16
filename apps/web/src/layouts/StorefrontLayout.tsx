@@ -1272,7 +1272,7 @@ export default function StorefrontLayout() {
       )}
 
       {/* ---- Floating Cart Button ---- */}
-      <Zoom in={itemCount > 0 && !location.pathname.startsWith('/cart') && !location.pathname.startsWith('/checkout')}>
+      <Zoom in={itemCount > 0 && !location.pathname.startsWith('/cart') && !location.pathname.startsWith('/checkout') && !location.pathname.startsWith('/carrier')}>
         <Fab
           component={RouterLink}
           to="/cart"

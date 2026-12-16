@@ -44,14 +44,16 @@ export default function DeliveryFailureDialog({
   const [customReason, setCustomReason] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [customReasonError, setCustomReasonError] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const reason = selectedReason === 'Other' ? customReason.trim() : selectedReason;
     if (!reason) {
-      setError('Please enter a failure reason.');
+      setCustomReasonError('Please enter issue details.');
       return;
     }
+    setCustomReasonError(null);
 
     setIsSubmitting(true);
     setError(null);
@@ -99,7 +101,7 @@ export default function DeliveryFailureDialog({
         </Box>
         Report an Issue
       </DialogTitle>
-      <Box component="form" onSubmit={handleSubmit}>
+      <Box component="form" onSubmit={handleSubmit} noValidate>
         <DialogContent dividers sx={{ pt: 1.5, pb: 2 }}>
           <Stack spacing={1}>
             {error && <Alert severity="error">{error}</Alert>}
@@ -148,7 +150,12 @@ export default function DeliveryFailureDialog({
                 rows={2}
                 label="Specify Issue Details"
                 value={customReason}
-                onChange={(e) => setCustomReason(e.target.value)}
+                error={Boolean(customReasonError)}
+                helperText={customReasonError}
+                onChange={(e) => {
+                  setCustomReasonError(null);
+                  setCustomReason(e.target.value);
+                }}
                 required
                 sx={{ mt: 1 }}
               />

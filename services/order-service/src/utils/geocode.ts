@@ -3,6 +3,13 @@ import type { DeliveryStopLocation } from '@ornate/types';
 const NEGATIVE_CACHE_TTL_MS = 10 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 500;
 
+export function isBroadCountryCentroid(lat?: number | null, lng?: number | null): boolean {
+  if (typeof lat !== 'number' || typeof lng !== 'number' || Number.isNaN(lat) || Number.isNaN(lng)) {
+    return false;
+  }
+  return Math.abs(lat - 22.3511148) < 0.08 && Math.abs(lng - 78.6677428) < 0.08;
+}
+
 interface CacheEntry {
   point: { lat: number; lng: number } | null;
   expiresAt?: number;
@@ -26,33 +33,44 @@ export async function geocodeStopLocation(
   stop: Partial<DeliveryStopLocation>,
   options: { timeoutMs?: number; maxQueries?: number } = {},
 ): Promise<{ lat: number; lng: number } | null> {
-  if (typeof stop.lat === 'number' && typeof stop.lng === 'number') {
+  if (
+    typeof stop.lat === 'number' &&
+    typeof stop.lng === 'number' &&
+    !isBroadCountryCentroid(stop.lat, stop.lng)
+  ) {
     return { lat: stop.lat, lng: stop.lng };
   }
 
-  const totalBudgetMs = Math.max(250, options.timeoutMs ?? 1000);
-  const maxQueries = Math.max(1, options.maxQueries ?? 2);
+  const totalBudgetMs = Math.max(250, options.timeoutMs ?? 1200);
+  const maxQueries = Math.max(1, options.maxQueries ?? 3);
   const now = Date.now();
 
+  const hasSpecificParts = Boolean(
+    stop.line1?.trim() || stop.city?.trim() || stop.state?.trim() || stop.pincode?.trim(),
+  );
+  if (!hasSpecificParts) return null;
+
   const rawQueries = [
-    [stop.line1, stop.city, stop.state, stop.pincode, 'India'].filter(Boolean).join(', '),
-    [stop.city, stop.pincode, 'India'].filter(Boolean).join(', '),
-    [stop.pincode, 'India'].filter(Boolean).join(', '),
+    stop.line1 && stop.city
+      ? [stop.line1, stop.city, stop.state, stop.pincode, 'India'].filter(Boolean).join(', ')
+      : '',
+    stop.city && stop.pincode
+      ? [stop.city, stop.pincode, 'India'].filter(Boolean).join(', ')
+      : '',
+    stop.pincode ? `${String(stop.pincode).trim()}, India` : '',
+    stop.city ? [stop.city, stop.state, 'India'].filter(Boolean).join(', ') : '',
   ].filter(Boolean);
 
-  // Deduplicate and prefer city+pincode fallback as 2nd attempt if 3 candidates exist
-  const uniqueQueries = Array.from(new Set(rawQueries));
-  const queries =
-    uniqueQueries.length > maxQueries && maxQueries === 2
-      ? [uniqueQueries[0], uniqueQueries[uniqueQueries.length - 1]]
-      : uniqueQueries.slice(0, maxQueries);
+  const queries = Array.from(new Set(rawQueries)).slice(0, maxQueries);
 
   const deadline = now + totalBudgetMs;
 
   for (const query of queries) {
     const cached = geocodeCache.get(query);
     if (cached) {
-      if (cached.point) return cached.point;
+      if (cached.point && !isBroadCountryCentroid(cached.point.lat, cached.point.lng)) {
+        return cached.point;
+      }
       if (cached.expiresAt && cached.expiresAt > Date.now()) continue;
       geocodeCache.delete(query);
     }
@@ -63,7 +81,7 @@ export async function geocodeStopLocation(
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), Math.min(remainingMs, 750));
     try {
-      const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`;
+      const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=in&addressdetails=1&q=${encodeURIComponent(query)}`;
       const resp = await fetch(url, {
         headers: { 'User-Agent': 'E-Shopy-Delivery-Service/1.0' },
         signal: controller.signal,
@@ -73,12 +91,23 @@ export async function geocodeStopLocation(
         setGeocodeCache(query, { point: null, expiresAt: Date.now() + NEGATIVE_CACHE_TTL_MS });
         continue;
       }
-      const results = (await resp.json()) as Array<{ lat?: string; lon?: string }>;
+      const results = (await resp.json()) as Array<{
+        lat?: string;
+        lon?: string;
+        type?: string;
+        addresstype?: string;
+        display_name?: string;
+      }>;
       const first = results?.[0];
       if (first?.lat && first?.lon) {
         const lat = Number(first.lat);
         const lng = Number(first.lon);
-        if (!Number.isNaN(lat) && !Number.isNaN(lng)) {
+        const isCountryMatch =
+          first.addresstype === 'country' ||
+          first.type === 'country' ||
+          first.display_name?.trim() === 'India' ||
+          isBroadCountryCentroid(lat, lng);
+        if (!Number.isNaN(lat) && !Number.isNaN(lng) && !isCountryMatch) {
           const point = { lat, lng };
           setGeocodeCache(query, { point });
           return point;

@@ -28,11 +28,18 @@ export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string }>({});
   const [isLoading, setIsLoading] = useState(false);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    const errors: { email?: string; password?: string } = {};
+    if (!email.trim()) errors.email = 'Admin email is required.';
+    if (!password) errors.password = 'Password is required.';
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) return;
+
     setIsLoading(true);
 
     try {
@@ -79,7 +86,7 @@ export default function LoginPage() {
             </Alert>
           )}
 
-          <form onSubmit={handleLogin}>
+          <form onSubmit={handleLogin} noValidate>
             <Stack spacing={2.5}>
               <TextField
                 label="Admin Email"
@@ -88,7 +95,13 @@ export default function LoginPage() {
                 fullWidth
                 size="small"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                error={Boolean(fieldErrors.email || error)}
+                helperText={fieldErrors.email}
+                onChange={(e) => {
+                  setFieldErrors((prev) => ({ ...prev, email: undefined }));
+                  setError(null);
+                  setEmail(e.target.value);
+                }}
               />
               <TextField
                 label="Password"
@@ -97,7 +110,13 @@ export default function LoginPage() {
                 fullWidth
                 size="small"
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                error={Boolean(fieldErrors.password || error)}
+                helperText={fieldErrors.password}
+                onChange={(e) => {
+                  setFieldErrors((prev) => ({ ...prev, password: undefined }));
+                  setError(null);
+                  setPassword(e.target.value);
+                }}
               />
               <Button
                 type="submit"

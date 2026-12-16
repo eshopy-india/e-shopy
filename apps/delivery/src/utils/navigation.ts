@@ -158,33 +158,68 @@ export function evaluateStopGeofence(params: {
 
 const geocodeCache = new Map<string, { lat: number; lng: number }>();
 
+export function isBroadCountryCentroid(lat?: number | null, lng?: number | null): boolean {
+  if (typeof lat !== 'number' || typeof lng !== 'number' || Number.isNaN(lat) || Number.isNaN(lng)) {
+    return false;
+  }
+  return Math.abs(lat - 22.3511148) < 0.08 && Math.abs(lng - 78.6677428) < 0.08;
+}
+
 export async function geocodeStopAddress(
   stop: Partial<DeliveryStopLocation>,
   signal: AbortSignal,
 ): Promise<{ lat: number; lng: number } | null> {
-  if (typeof stop.lat === 'number' && typeof stop.lng === 'number') {
+  if (
+    typeof stop.lat === 'number' &&
+    typeof stop.lng === 'number' &&
+    !isBroadCountryCentroid(stop.lat, stop.lng)
+  ) {
     return { lat: stop.lat, lng: stop.lng };
   }
 
+  const hasSpecificParts = Boolean(
+    stop.line1?.trim() || stop.city?.trim() || stop.state?.trim() || stop.pincode?.trim(),
+  );
+  if (!hasSpecificParts) return null;
+
   const candidates = [
-    [stop.line1, stop.city, stop.state, stop.pincode, 'India'].filter(Boolean).join(', '),
-    [stop.city, stop.pincode, 'India'].filter(Boolean).join(', '),
-    [stop.pincode, 'India'].filter(Boolean).join(', '),
+    stop.line1 && stop.city
+      ? [stop.line1, stop.city, stop.state, stop.pincode, 'India'].filter(Boolean).join(', ')
+      : '',
+    stop.city && stop.pincode
+      ? [stop.city, stop.pincode, 'India'].filter(Boolean).join(', ')
+      : '',
+    stop.pincode ? `${String(stop.pincode).trim()}, India` : '',
+    stop.city ? [stop.city, stop.state, 'India'].filter(Boolean).join(', ') : '',
   ].filter(Boolean);
 
-  for (const query of candidates) {
+  for (const query of Array.from(new Set(candidates))) {
     const cached = geocodeCache.get(query);
-    if (cached) return cached;
+    if (cached && !isBroadCountryCentroid(cached.lat, cached.lng)) return cached;
     try {
       const resp = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`,
+        `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=in&addressdetails=1&q=${encodeURIComponent(query)}`,
         { signal },
       );
       if (!resp.ok) continue;
-      const results = (await resp.json()) as Array<{ lat?: string; lon?: string }>;
-      if (results?.[0]?.lat && results?.[0]?.lon) {
-        const point = { lat: Number(results[0].lat), lng: Number(results[0].lon) };
-        if (!Number.isNaN(point.lat) && !Number.isNaN(point.lng)) {
+      const results = (await resp.json()) as Array<{
+        lat?: string;
+        lon?: string;
+        type?: string;
+        addresstype?: string;
+        display_name?: string;
+      }>;
+      const first = results?.[0];
+      if (first?.lat && first?.lon) {
+        const lat = Number(first.lat);
+        const lng = Number(first.lon);
+        const isCountryMatch =
+          first.addresstype === 'country' ||
+          first.type === 'country' ||
+          first.display_name?.trim() === 'India' ||
+          isBroadCountryCentroid(lat, lng);
+        if (!Number.isNaN(lat) && !Number.isNaN(lng) && !isCountryMatch) {
+          const point = { lat, lng };
           geocodeCache.set(query, point);
           return point;
         }

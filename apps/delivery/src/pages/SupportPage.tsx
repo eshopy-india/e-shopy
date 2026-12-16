@@ -77,6 +77,7 @@ export default function SupportPage() {
   const [requestedValue, setRequestedValue] = useState('');
   const [files, setFiles] = useState<File[]>([]);
   const [formError, setFormError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ subject?: string; message?: string }>({});
 
   useEffect(() => {
     const paramCategory = searchParams.get('category') as RiderSupportCategory | null;
@@ -168,14 +169,15 @@ export default function SupportPage() {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    const errors: { subject?: string; message?: string } = {};
     if (subject.trim().length < 4) {
-      setFormError('Please enter a subject (at least 4 characters).');
-      return;
+      errors.subject = 'Please enter a subject (at least 4 characters).';
     }
     if (messageText.trim().length < 5) {
-      setFormError('Please describe the issue clearly (at least 5 characters).');
-      return;
+      errors.message = 'Please describe the issue clearly (at least 5 characters).';
     }
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) return;
     createMutation.mutate();
   };
 
@@ -353,7 +355,7 @@ export default function SupportPage() {
             <CloseIcon fontSize="small" />
           </IconButton>
         </DialogTitle>
-        <Box component="form" onSubmit={handleSubmit}>
+        <Box component="form" onSubmit={handleSubmit} noValidate>
           <DialogContent dividers>
             <Stack spacing={2}>
               {formError && <Alert severity="error">{formError}</Alert>}
@@ -434,7 +436,12 @@ export default function SupportPage() {
                 label="Subject"
                 placeholder="Brief summary of the issue"
                 value={subject}
-                onChange={(e) => setSubject(e.target.value)}
+                error={Boolean(fieldErrors.subject)}
+                helperText={fieldErrors.subject}
+                onChange={(e) => {
+                  setFieldErrors((prev) => ({ ...prev, subject: undefined }));
+                  setSubject(e.target.value);
+                }}
               />
 
               <TextField
@@ -445,7 +452,12 @@ export default function SupportPage() {
                 label="Describe Issue Details"
                 placeholder="Explain clearly what happened or what update is needed..."
                 value={messageText}
-                onChange={(e) => setMessageText(e.target.value)}
+                error={Boolean(fieldErrors.message)}
+                helperText={fieldErrors.message}
+                onChange={(e) => {
+                  setFieldErrors((prev) => ({ ...prev, message: undefined }));
+                  setMessageText(e.target.value);
+                }}
               />
 
               <Box>

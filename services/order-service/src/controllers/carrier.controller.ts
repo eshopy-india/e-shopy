@@ -32,7 +32,7 @@ import {
   syncCarrierOrderDeliveryDetails,
   tryAutoAssignCarrierOrder,
 } from '../services/carrier-dispatch.service.js';
-import { geocodeStopLocation } from '../utils/geocode.js';
+import { geocodeStopLocation, isBroadCountryCentroid } from '../utils/geocode.js';
 import { buildDateRangeCondition } from '../utils/date-filter.js';
 import { createLogger } from '@ornate/logger';
 
@@ -49,12 +49,18 @@ async function resolveStopCoords(
     city: String(stop.city || '').trim(),
     state: stop.state ? String(stop.state).trim() : '',
     pincode: String(stop.pincode || '').trim(),
-    lat: typeof stop.lat === 'number' && Number.isFinite(stop.lat) ? stop.lat : undefined,
-    lng: typeof stop.lng === 'number' && Number.isFinite(stop.lng) ? stop.lng : undefined,
+    lat:
+      typeof stop.lat === 'number' && Number.isFinite(stop.lat) && !isBroadCountryCentroid(stop.lat, stop.lng)
+        ? stop.lat
+        : undefined,
+    lng:
+      typeof stop.lng === 'number' && Number.isFinite(stop.lng) && !isBroadCountryCentroid(stop.lat, stop.lng)
+        ? stop.lng
+        : undefined,
   };
 
   if (typeof normalized.lat !== 'number' || typeof normalized.lng !== 'number') {
-    const geo = await geocodeStopLocation(normalized, { timeoutMs: 1200, maxQueries: 2 });
+    const geo = await geocodeStopLocation(normalized, { timeoutMs: 1400, maxQueries: 3 });
     if (geo) {
       normalized.lat = geo.lat;
       normalized.lng = geo.lng;

@@ -579,7 +579,16 @@ export default function DataDeletionInstructionsPage() {
                               multiline
                               rows={2}
                               value={customReason}
-                              onChange={(e) => setCustomReason(e.target.value)}
+                              error={Boolean(formError && reasonType === 'other' && !customReason.trim())}
+                              helperText={
+                                formError && reasonType === 'other' && !customReason.trim()
+                                  ? 'Please describe your reason for data deletion.'
+                                  : undefined
+                              }
+                              onChange={(e) => {
+                                setFormError(null);
+                                setCustomReason(e.target.value);
+                              }}
                               placeholder="Describe reason for data deletion…"
                               sx={{ '& .MuiOutlinedInput-root': { borderRadius: '8px' } }}
                             />
@@ -604,12 +613,14 @@ export default function DataDeletionInstructionsPage() {
                             fullWidth
                             variant="contained"
                             color="error"
-                            disabled={
-                              submitMutation.isPending ||
-                              !confirmed ||
-                              (reasonType === 'other' && !customReason.trim())
-                            }
-                            onClick={() => submitMutation.mutate()}
+                            disabled={submitMutation.isPending || !confirmed}
+                            onClick={() => {
+                              if (reasonType === 'other' && !customReason.trim()) {
+                                setFormError('Please describe your reason for data deletion.');
+                                return;
+                              }
+                              submitMutation.mutate();
+                            }}
                             startIcon={submitMutation.isPending ? <CircularProgress size={16} color="inherit" /> : <DeleteIcon />}
                             sx={{
                               py: 1.25,

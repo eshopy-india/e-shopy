@@ -55,6 +55,7 @@ export default function ContactPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ name?: string; email?: string; message?: string }>({});
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -65,8 +66,14 @@ export default function ContactPage() {
     const cleanEmail = form.email.trim();
     const cleanMessage = form.message.trim();
 
-    if (!cleanName || !cleanEmail || !cleanMessage) {
-      setErrorMessage('Please fill in your name, email, and message.');
+    const errors: { name?: string; email?: string; message?: string } = {};
+    if (!cleanName) errors.name = 'Full name is required.';
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      errors.email = 'Enter a valid email address.';
+    }
+    if (!cleanMessage) errors.message = 'Please enter your message.';
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
       return;
     }
 
@@ -353,7 +360,7 @@ export default function ContactPage() {
                 </Alert>
               )}
 
-              <form onSubmit={handleSubmit}>
+              <form onSubmit={handleSubmit} noValidate>
                 <Stack spacing={2.5}>
                   <Grid container spacing={2}>
                     <Grid item xs={12} sm={6}>
@@ -362,7 +369,12 @@ export default function ContactPage() {
                         required
                         fullWidth
                         value={form.name}
-                        onChange={(e) => setForm({ ...form, name: e.target.value })}
+                        error={Boolean(fieldErrors.name)}
+                        helperText={fieldErrors.name}
+                        onChange={(e) => {
+                          setFieldErrors((prev) => ({ ...prev, name: undefined }));
+                          setForm({ ...form, name: e.target.value });
+                        }}
                         placeholder="e.g. John Doe"
                       />
                     </Grid>
@@ -373,7 +385,12 @@ export default function ContactPage() {
                         required
                         fullWidth
                         value={form.email}
-                        onChange={(e) => setForm({ ...form, email: e.target.value })}
+                        error={Boolean(fieldErrors.email)}
+                        helperText={fieldErrors.email}
+                        onChange={(e) => {
+                          setFieldErrors((prev) => ({ ...prev, email: undefined }));
+                          setForm({ ...form, email: e.target.value });
+                        }}
                         placeholder="name@example.com"
                       />
                     </Grid>
@@ -426,7 +443,12 @@ export default function ContactPage() {
                     multiline
                     rows={5}
                     value={form.message}
-                    onChange={(e) => setForm({ ...form, message: e.target.value })}
+                    error={Boolean(fieldErrors.message)}
+                    helperText={fieldErrors.message}
+                    onChange={(e) => {
+                      setFieldErrors((prev) => ({ ...prev, message: undefined }));
+                      setForm({ ...form, message: e.target.value });
+                    }}
                     placeholder="Please describe how we can assist you with your order, product specifications, or service..."
                   />
 

@@ -17,7 +17,6 @@ import {
   Grid,
   Paper,
   Stack,
-  TextField,
   Typography,
   useTheme,
 } from '@mui/material';
@@ -79,8 +78,6 @@ export default function CarrierTrackingPage() {
   const isLight = theme.palette.mode === 'light';
   const queryClient = useQueryClient();
 
-  const [pickupOtpInput, setPickupOtpInput] = useState('');
-  const [pickupError, setPickupError] = useState<string | null>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
 
   const {
@@ -97,25 +94,6 @@ export default function CarrierTrackingPage() {
     refetchInterval: (q) => {
       const s = q.state.data?.status;
       return s && !['delivered', 'cancelled', 'failed'].includes(s) ? 8000 : false;
-    },
-  });
-
-  const verifyPickupMutation = useMutation({
-    mutationFn: async () => {
-      const { data } = await api.post(`/carrier/orders/${id}/verify-pickup-otp`, {
-        otp: pickupOtpInput.replace(/\D/g, '').slice(0, 4),
-      });
-      return data.data as CarrierOrder;
-    },
-    onSuccess: () => {
-      setPickupError(null);
-      setPickupOtpInput('');
-      queryClient.invalidateQueries({ queryKey: ['carrier-order-detail', id] });
-    },
-    onError: (err: any) => {
-      setPickupError(
-        err.response?.data?.error?.message || 'Could not verify pickup handover OTP.',
-      );
     },
   });
 
@@ -157,9 +135,10 @@ export default function CarrierTrackingPage() {
   }
 
   const stageIdx = resolveStageIndex(booking.status);
-  const canVerifyPickup =
+  const showPickupOtpToSender =
+    Boolean(booking.pickupOtp) &&
     !booking.pickupOtpVerified &&
-    ['rider_accepted', 'arrived_pickup'].includes(booking.status);
+    !['cancelled', 'delivered', 'failed'].includes(booking.status);
   const canCancel = ['payment_pending', 'searching_rider', 'rider_assigned', 'rider_accepted', 'arrived_pickup'].includes(
     booking.status,
   );
@@ -307,48 +286,49 @@ export default function CarrierTrackingPage() {
                 />
               </Paper>
 
-              {/* Pickup Handover OTP Verification (Sender confirms Rider's 4-digit code) */}
-              {canVerifyPickup && (
+              {/* Pickup Handover OTP (Sender tells this 4-digit OTP to Rider at pickup) */}
+              {showPickupOtpToSender && (
                 <Paper
                   elevation={0}
                   sx={{
                     p: 2.25,
                     border: '1.5px solid #FF7900',
                     bgcolor: isLight ? '#FFF7ED' : 'rgba(255, 121, 0, 0.08)',
-                    borderRadius: '8px',
+                    borderRadius: '12px',
                   }}
                 >
                   <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
                     <OtpIcon sx={{ color: '#FF7900' }} />
                     <Typography variant="subtitle1" fontWeight={800}>
-                      Confirm Parcel Handover to Rider
+                      Pickup Handover OTP
                     </Typography>
                   </Stack>
                   <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-                    Ask your rider for the 4-digit <strong>Pickup Handover Passcode</strong> shown on their app, and enter it below when handing over the parcel.
+                    Tell this 4-digit code to your rider when handing over the parcel. The rider will enter it in their app to confirm pickup.
                   </Typography>
-                  {pickupError && (
-                    <Alert severity="error" sx={{ mb: 1.5 }}>
-                      {pickupError}
-                    </Alert>
-                  )}
-                  <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25}>
-                    <TextField
-                      size="small"
-                      label="4-Digit Pickup OTP"
-                      value={pickupOtpInput}
-                      onChange={(e) => setPickupOtpInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                      inputProps={{ inputMode: 'numeric', maxLength: 4 }}
-                      sx={{ maxWidth: { sm: 200 }, bgcolor: surfaceBg }}
-                    />
-                    <Button
-                      variant="contained"
-                      disabled={pickupOtpInput.length !== 4 || verifyPickupMutation.isPending}
-                      onClick={() => verifyPickupMutation.mutate()}
+                  <Box
+                    sx={{
+                      py: 1.25,
+                      px: 2,
+                      borderRadius: '10px',
+                      bgcolor: surfaceBg,
+                      border: `1px dashed #FF7900`,
+                      textAlign: 'center',
+                    }}
+                  >
+                    <Typography
+                      variant="h4"
+                      sx={{
+                        fontWeight: 900,
+                        letterSpacing: '0.45em',
+                        pl: '0.45em',
+                        color: '#FF7900',
+                        fontVariantNumeric: 'tabular-nums',
+                      }}
                     >
-                      {verifyPickupMutation.isPending ? 'Verifying...' : 'Confirm Handover'}
-                    </Button>
-                  </Stack>
+                      {booking.pickupOtp}
+                    </Typography>
+                  </Box>
                 </Paper>
               )}
 

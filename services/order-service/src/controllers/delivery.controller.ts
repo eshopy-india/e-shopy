@@ -31,7 +31,7 @@ import {
   resolveCodDetails,
   validateStopGeofence,
 } from '../domain/delivery-lifecycle.js';
-import { geocodeStopLocation } from '../utils/geocode.js';
+import { geocodeStopLocation, isBroadCountryCentroid } from '../utils/geocode.js';
 import { buildDateRangeCondition } from '../utils/date-filter.js';
 import { canTransitionOrder } from '../domain/order-lifecycle.js';
 import { distributeOrderCommissions } from '../utils/commission.js';
@@ -372,23 +372,42 @@ async function ensureAssignmentStopCoords(
   target: 'pickup' | 'drop' | 'both' = 'both',
   persist = true,
 ): Promise<void> {
+  const pickupIsCentroid = isBroadCountryCentroid(
+    assignment.pickupLocation?.lat,
+    assignment.pickupLocation?.lng,
+  );
+  const dropIsCentroid = isBroadCountryCentroid(
+    assignment.dropLocation?.lat,
+    assignment.dropLocation?.lng,
+  );
   const needPickup =
     (target === 'pickup' || target === 'both') &&
     (typeof assignment.pickupLocation?.lat !== 'number' ||
-      typeof assignment.pickupLocation?.lng !== 'number');
+      typeof assignment.pickupLocation?.lng !== 'number' ||
+      pickupIsCentroid);
   const needDrop =
     (target === 'drop' || target === 'both') &&
     (typeof assignment.dropLocation?.lat !== 'number' ||
-      typeof assignment.dropLocation?.lng !== 'number');
+      typeof assignment.dropLocation?.lng !== 'number' ||
+      dropIsCentroid);
 
   if (!needPickup && !needDrop) return;
 
+  if (pickupIsCentroid && assignment.pickupLocation) {
+    assignment.pickupLocation.lat = undefined;
+    assignment.pickupLocation.lng = undefined;
+  }
+  if (dropIsCentroid && assignment.dropLocation) {
+    assignment.dropLocation.lat = undefined;
+    assignment.dropLocation.lng = undefined;
+  }
+
   const [pCoords, dCoords] = await Promise.all([
-    needPickup ? geocodeStopLocation(assignment.pickupLocation || {}, { timeoutMs: 900, maxQueries: 2 }) : Promise.resolve(null),
-    needDrop ? geocodeStopLocation(assignment.dropLocation || {}, { timeoutMs: 900, maxQueries: 2 }) : Promise.resolve(null),
+    needPickup ? geocodeStopLocation(assignment.pickupLocation || {}, { timeoutMs: 1100, maxQueries: 3 }) : Promise.resolve(null),
+    needDrop ? geocodeStopLocation(assignment.dropLocation || {}, { timeoutMs: 1100, maxQueries: 3 }) : Promise.resolve(null),
   ]);
 
-  let modified = false;
+  let modified = pickupIsCentroid || dropIsCentroid;
   if (pCoords) {
     assignment.pickupLocation.lat = pCoords.lat;
     assignment.pickupLocation.lng = pCoords.lng;
@@ -1004,11 +1023,19 @@ export async function getMyAssignmentById(
     const assignment = await DeliveryAssignment.findOne({
       ...getAssignmentQuery(req.params.id),
       partnerId: partner.partnerId,
-    }).lean();
+    });
 
     if (!assignment) {
       res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Assignment not found.' } });
       return;
+    }
+
+    if (
+      typeof assignment.pickupLocation?.lat !== 'number' ||
+      typeof assignment.pickupLocation?.lng !== 'number' ||
+      isBroadCountryCentroid(assignment.pickupLocation?.lat, assignment.pickupLocation?.lng)
+    ) {
+      await ensureAssignmentStopCoords(assignment, 'pickup', true);
     }
 
     res.json({ success: true, data: sanitizeAssignmentForPartner(assignment) });
@@ -1223,7 +1250,7 @@ export async function updateDeliveryProgress(
     const partner = await requireActiveDeliveryPartner(req, res);
     if (!partner) return;
 
-    const { status, note, reason, lat, lng } = req.body || {};
+    const { status, note, reason, lat, lng, pickupOtp } = req.body || {};
     if (!isDeliveryAssignmentStatus(status) || status === 'delivered') {
       res.status(422).json({
         success: false,
@@ -1261,14 +1288,40 @@ export async function updateDeliveryProgress(
     }
 
     if (status === 'picked_up' || status === 'in_transit') {
-      if (!assignment.pickupOtpVerified) {
+      if (assignment.taskType === 'carrier' && status === 'picked_up' && !assignment.pickupOtpVerified) {
+        const submittedPickupOtp = String(pickupOtp ?? '').replace(/\D/g, '').trim();
+        if (submittedPickupOtp.length !== 4) {
+          res.status(422).json({
+            success: false,
+            error: {
+              code: 'PICKUP_OTP_REQUIRED',
+              message: 'Ask the sender for the 4-digit Pickup OTP and enter it below.',
+            },
+          });
+          return;
+        }
+        const expectedOtp = String(assignment.pickupOtp || '').replace(/\D/g, '').trim();
+        if (!expectedOtp || submittedPickupOtp !== expectedOtp) {
+          res.status(400).json({
+            success: false,
+            error: {
+              code: 'INVALID_PICKUP_OTP',
+              message: 'Incorrect 4-digit Pickup OTP. Confirm the code with the sender.',
+            },
+          });
+          return;
+        }
+        assignment.pickupOtpVerified = true;
+        assignment.pickupOtpVerifiedAt = new Date();
+        assignment.pickupOtpVerifiedBy = partner.name || partner.partnerId;
+      } else if (!assignment.pickupOtpVerified) {
         res.status(403).json({
           success: false,
           error: {
             code: 'PICKUP_OTP_NOT_VERIFIED',
             message:
               assignment.taskType === 'carrier'
-                ? 'Ask the sender to confirm your 4-digit Pickup OTP on E-Shopy Carrier before starting transit.'
+                ? 'Collect and verify the 4-digit Pickup OTP from the sender first.'
                 : 'Share your 4-digit Pickup OTP with the seller and wait for handover confirmation first.',
           },
         });

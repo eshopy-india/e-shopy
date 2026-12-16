@@ -69,6 +69,7 @@ export default function ProofOfDeliveryDialog({
   const [otpNotice, setOtpNotice] = useState<string | null>(null);
   const [otpFocused, setOtpFocused] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [otpError, setOtpError] = useState<string | null>(null);
   const [confirmationResult, setConfirmationResult] = useState<ConfirmationResult | null>(null);
   const otpInputRef = useRef<HTMLInputElement | null>(null);
   const recaptchaContainerRef = useRef<HTMLDivElement | null>(null);
@@ -131,6 +132,7 @@ export default function ProofOfDeliveryDialog({
 
     setIsResendingOtp(true);
     setError(null);
+    setOtpError(null);
     setOtpNotice(null);
     try {
       if (recaptchaVerifierRef.current) {
@@ -248,10 +250,11 @@ export default function ProofOfDeliveryDialog({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setOtpError(null);
 
     const cleanOtp = otp.replace(/\D/g, '').trim();
     if (cleanOtp.length < otpLength) {
-      setError(
+      setOtpError(
         isCarrierFirebaseOtp
           ? 'Enter the 6-digit Firebase SMS OTP received by the receiver.'
           : 'Enter the 4-digit delivery OTP shared by the customer.',
@@ -269,7 +272,7 @@ export default function ProofOfDeliveryDialog({
       let firebaseIdToken: string | undefined;
       if (isCarrierFirebaseOtp) {
         if (!confirmationResult) {
-          setError('Tap "Send OTP to Receiver" first to send the Firebase SMS code.');
+          setOtpError('Tap "Send OTP to Receiver" first to send the Firebase SMS code.');
           setIsSubmitting(false);
           return;
         }
@@ -279,7 +282,7 @@ export default function ProofOfDeliveryDialog({
           await firebaseAuth?.signOut().catch(() => undefined);
         } catch (fbErr: unknown) {
           const errObj = fbErr as { code?: string; message?: string };
-          setError(
+          setOtpError(
             errObj?.code === 'auth/invalid-verification-code'
               ? 'Incorrect 6-digit Firebase OTP. Ask the receiver to double-check the SMS.'
               : errObj?.message || 'Firebase OTP verification failed.',
@@ -313,11 +316,11 @@ export default function ProofOfDeliveryDialog({
       };
       const code = axiosErr.response?.data?.error?.code;
       const msg = axiosErr.response?.data?.error?.message || axiosErr.message || 'Failed to complete delivery.';
-      setError(
-        code === 'INVALID_OTP'
-          ? `${msg} Tap "Generate New OTP" below to send a fresh code to the customer via Email & WhatsApp.`
-          : msg,
-      );
+      if (code === 'INVALID_OTP') {
+        setOtpError(`${msg} Tap "Generate New OTP" above to send a fresh code.`);
+      } else {
+        setError(msg);
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -500,7 +503,10 @@ export default function ProofOfDeliveryDialog({
                   value={otp}
                   onFocus={() => setOtpFocused(true)}
                   onBlur={() => setOtpFocused(false)}
-                  onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, otpLength))}
+                  onChange={(e) => {
+                    setOtpError(null);
+                    setOtp(e.target.value.replace(/\D/g, '').slice(0, otpLength));
+                  }}
                   style={{
                     position: 'absolute',
                     inset: 0,
@@ -529,14 +535,16 @@ export default function ProofOfDeliveryDialog({
                         fontSize: isCarrierFirebaseOtp ? '1.2rem' : '1.45rem',
                         fontWeight: 800,
                         color: digit ? '#0F172A' : '#CBD5E1',
-                        bgcolor: isCurrentSlot ? '#FFF7ED' : '#FFFFFF',
-                        border: isCurrentSlot
-                          ? '2px solid #FF7900'
-                          : isComplete
-                            ? '1.5px solid #059669'
-                            : digit
-                              ? '1.5px solid #0F172A'
-                              : '1.5px solid #CBD5E1',
+                        bgcolor: otpError ? '#FEF2F2' : isCurrentSlot ? '#FFF7ED' : '#FFFFFF',
+                        border: otpError
+                          ? '1.5px solid #DC2626'
+                          : isCurrentSlot
+                            ? '2px solid #FF7900'
+                            : isComplete
+                              ? '1.5px solid #059669'
+                              : digit
+                                ? '1.5px solid #0F172A'
+                                : '1.5px solid #CBD5E1',
                         transition: 'border-color 0.12s ease, background-color 0.12s ease',
                       }}
                     >
@@ -545,6 +553,22 @@ export default function ProofOfDeliveryDialog({
                   );
                 })}
               </Box>
+
+              {otpError && (
+                <Typography
+                  variant="caption"
+                  sx={{
+                    display: 'block',
+                    mt: 0.9,
+                    textAlign: 'center',
+                    color: '#DC2626',
+                    fontWeight: 700,
+                    fontSize: '0.74rem',
+                  }}
+                >
+                  {otpError}
+                </Typography>
+              )}
 
               <Typography
                 variant="caption"

@@ -108,6 +108,16 @@ export default function DeliveryPartnerPage() {
   const [isLocating, setIsLocating] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+
+  const clearFieldError = (key: string) => {
+    setFieldErrors((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
 
   // Post-registration onboarding state (no web sign-in)
   const [registrationToken, setRegistrationToken] = useState<string | null>(null);
@@ -159,19 +169,22 @@ export default function DeliveryPartnerPage() {
     e.preventDefault();
     setFormError(null);
 
+    const errors: Record<string, string> = {};
     const digits = mobileNumber.replace(/\D/g, '').slice(0, 10);
-    if (digits.length !== 10) {
-      setFormError('Enter a valid 10-digit mobile number.');
-      return;
-    }
-    if (password.length < 6) {
-      setFormError('Password must be at least 6 characters.');
-      return;
-    }
     const resolvedVehicleNumber =
       vehicleNumber.trim().toUpperCase() || (isBicycle ? 'BICYCLE' : '');
-    if (resolvedVehicleNumber.length < 2) {
-      setFormError('Vehicle registration number is required.');
+    if (!name.trim()) errors.name = 'Full name is required.';
+    if (digits.length !== 10) errors.mobileNumber = 'Enter a valid 10-digit mobile number.';
+    if (password.length < 6) errors.password = 'Password must be at least 6 characters.';
+    if (!isBicycle && resolvedVehicleNumber.length < 2) {
+      errors.vehicleNumber = 'Vehicle registration number is required.';
+    }
+    if (!city.trim()) errors.city = 'City is required.';
+    if (!stateName.trim()) errors.state = 'State is required.';
+    if (pincode.trim().length < 6) errors.pincode = 'Enter a 6-digit base pincode.';
+
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
       return;
     }
 
@@ -451,7 +464,12 @@ export default function DeliveryPartnerPage() {
                       size="small"
                       label="Full Name"
                       value={name}
-                      onChange={(e) => setName(e.target.value)}
+                      error={Boolean(fieldErrors.name)}
+                      helperText={fieldErrors.name}
+                      onChange={(e) => {
+                        clearFieldError('name');
+                        setName(e.target.value);
+                      }}
                     />
                   </Grid>
                   <Grid item xs={12} sm={6}>
@@ -462,7 +480,12 @@ export default function DeliveryPartnerPage() {
                       label="Mobile Number"
                       placeholder="10-digit mobile"
                       value={mobileNumber}
-                      onChange={(e) => setMobileNumber(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                      error={Boolean(fieldErrors.mobileNumber)}
+                      helperText={fieldErrors.mobileNumber}
+                      onChange={(e) => {
+                        clearFieldError('mobileNumber');
+                        setMobileNumber(e.target.value.replace(/\D/g, '').slice(0, 10));
+                      }}
                       inputProps={{ maxLength: 10, inputMode: 'numeric' }}
                       InputProps={{
                         startAdornment: (
@@ -493,7 +516,12 @@ export default function DeliveryPartnerPage() {
                       type={showPassword ? 'text' : 'password'}
                       label="Password (min 6 chars)"
                       value={password}
-                      onChange={(e) => setPassword(e.target.value)}
+                      error={Boolean(fieldErrors.password)}
+                      helperText={fieldErrors.password}
+                      onChange={(e) => {
+                        clearFieldError('password');
+                        setPassword(e.target.value);
+                      }}
                       InputProps={{
                         endAdornment: (
                           <InputAdornment position="end">
@@ -542,7 +570,12 @@ export default function DeliveryPartnerPage() {
                       label={isBicycle ? 'Bicycle / Frame Tag (Optional)' : 'Vehicle Registration Number'}
                       placeholder={isBicycle ? 'BICYCLE' : 'KA01AB1234'}
                       value={vehicleNumber}
-                      onChange={(e) => setVehicleNumber(e.target.value.toUpperCase())}
+                      error={Boolean(fieldErrors.vehicleNumber)}
+                      helperText={fieldErrors.vehicleNumber}
+                      onChange={(e) => {
+                        clearFieldError('vehicleNumber');
+                        setVehicleNumber(e.target.value.toUpperCase());
+                      }}
                     />
                   </Grid>
                   <Grid item xs={12}>
@@ -570,7 +603,12 @@ export default function DeliveryPartnerPage() {
                       size="small"
                       label="City"
                       value={city}
-                      onChange={(e) => setCity(e.target.value)}
+                      error={Boolean(fieldErrors.city)}
+                      helperText={fieldErrors.city}
+                      onChange={(e) => {
+                        clearFieldError('city');
+                        setCity(e.target.value);
+                      }}
                     />
                   </Grid>
                   <Grid item xs={12} sm={4}>
@@ -580,7 +618,12 @@ export default function DeliveryPartnerPage() {
                       size="small"
                       label="State"
                       value={stateName}
-                      onChange={(e) => setStateName(e.target.value)}
+                      error={Boolean(fieldErrors.state)}
+                      helperText={fieldErrors.state}
+                      onChange={(e) => {
+                        clearFieldError('state');
+                        setStateName(e.target.value);
+                      }}
                     />
                   </Grid>
                   <Grid item xs={12} sm={4}>
@@ -590,7 +633,12 @@ export default function DeliveryPartnerPage() {
                       size="small"
                       label="Base Pincode"
                       value={pincode}
-                      onChange={(e) => setPincode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      error={Boolean(fieldErrors.pincode)}
+                      helperText={fieldErrors.pincode}
+                      onChange={(e) => {
+                        clearFieldError('pincode');
+                        setPincode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                      }}
                       inputProps={{ maxLength: 6, inputMode: 'numeric' }}
                     />
                   </Grid>

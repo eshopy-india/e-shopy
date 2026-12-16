@@ -258,8 +258,9 @@ export function sanitizeAssignmentForPartner(assignment: AssignmentLike) {
   obj.otpRequired = Boolean(obj.deliveryOtp || obj.firebaseOtpRequired);
   delete obj.deliveryOtp;
 
-  // Rider should only see the pickup handover OTP while awaiting pickup verification
+  // For e-commerce, rider sees the pickup OTP to share with seller; for carrier, sender tells OTP to rider
   const canViewPickupOtp =
+    obj.taskType !== 'carrier' &&
     !obj.pickupOtpVerified &&
     (assignment.status === 'assigned' ||
       assignment.status === 'accepted' ||

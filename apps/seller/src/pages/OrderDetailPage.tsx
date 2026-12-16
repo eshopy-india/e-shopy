@@ -403,7 +403,16 @@ export default function OrderDetailPage() {
               rows={3}
               placeholder="Describe the exact reason for rejecting this order..."
               value={customReason}
-              onChange={(e) => setCustomReason(e.target.value)}
+              error={Boolean(error && selectedReason === 'Other' && !customReason.trim())}
+              helperText={
+                error && selectedReason === 'Other' && !customReason.trim()
+                  ? error
+                  : undefined
+              }
+              onChange={(e) => {
+                setError(null);
+                setCustomReason(e.target.value);
+              }}
               sx={{ mt: 2 }}
             />
           )}
@@ -416,7 +425,7 @@ export default function OrderDetailPage() {
             variant="contained"
             color="error"
             onClick={handleRejectOrder}
-            disabled={isRejecting || (selectedReason === 'Other' && !customReason.trim())}
+            disabled={isRejecting}
             startIcon={isRejecting ? <CircularProgress size={18} color="inherit" /> : <CloseIcon />}
             sx={{ fontWeight: 800 }}
           >
@@ -606,28 +615,27 @@ export default function OrderDetailPage() {
                     Ask the rider for the 4-digit Pickup Code shown on their app and verify it before handing over the package.
                   </Typography>
 
-                  {pickupOtpError && (
-                    <Alert severity="error" sx={{ mb: 1.5, borderRadius: 1.5 }}>
-                      {pickupOtpError}
-                    </Alert>
-                  )}
-
-                  <Box component="form" onSubmit={handleVerifyPickupOtp}>
-                    <Stack direction="row" spacing={1.25} alignItems="center">
+                  <Box component="form" onSubmit={handleVerifyPickupOtp} noValidate>
+                    <Stack direction="row" spacing={1.25} alignItems="flex-start">
                       <TextField
                         size="small"
                         label="4-Digit Pickup OTP"
                         placeholder="e.g. 4829"
                         value={pickupOtpInput}
-                        onChange={(e) => setPickupOtpInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                        error={Boolean(pickupOtpError)}
+                        helperText={pickupOtpError}
+                        onChange={(e) => {
+                          setPickupOtpError(null);
+                          setPickupOtpInput(e.target.value.replace(/\D/g, '').slice(0, 4));
+                        }}
                         inputProps={{ maxLength: 4, inputMode: 'numeric', style: { letterSpacing: '0.25em', fontWeight: 800, textAlign: 'center' } }}
-                        sx={{ width: 165 }}
+                        sx={{ width: 185 }}
                       />
                       <Button
                         type="submit"
                         variant="contained"
                         color="success"
-                        disabled={isVerifyingPickupOtp || pickupOtpInput.length !== 4}
+                        disabled={isVerifyingPickupOtp}
                         sx={{ flex: 1, fontWeight: 800, py: 1 }}
                       >
                         {isVerifyingPickupOtp ? 'Verifying...' : 'Confirm Handover'}

@@ -1,4 +1,18 @@
+import { createElement, forwardRef, type ReactElement, type Ref } from 'react';
 import { createTheme, type Theme } from '@mui/material/styles';
+import { Fade, Slide } from '@mui/material';
+import type { TransitionProps } from '@mui/material/transitions';
+
+const MobileBottomSheetTransition = forwardRef(function MobileBottomSheetTransition(
+  props: TransitionProps & { children: ReactElement },
+  ref: Ref<unknown>,
+) {
+  const isMobileViewport =
+    typeof window !== 'undefined' && window.matchMedia('(max-width: 767.95px)').matches;
+  return isMobileViewport
+    ? createElement(Slide, { direction: 'up', ref, ...props })
+    : createElement(Fade, { ref, ...props });
+});
 
 export const deliveryTheme: Theme = createTheme({
   palette: {
@@ -98,6 +112,30 @@ export const deliveryTheme: Theme = createTheme({
     MuiTextField: {
       defaultProps: {
         size: 'small',
+      },
+    },
+    MuiDialog: {
+      defaultProps: {
+        TransitionComponent: MobileBottomSheetTransition,
+      },
+      styleOverrides: {
+        container: {
+          '@media (max-width: 767.95px)': {
+            alignItems: 'flex-end !important',
+            justifyContent: 'center !important',
+          },
+        },
+        paper: {
+          '@media (max-width: 767.95px)': {
+            margin: '0px !important',
+            width: '100% !important',
+            maxWidth: '100% !important',
+            borderRadius: '20px 20px 0 0 !important',
+            maxHeight: '90vh !important',
+            paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+            boxShadow: '0 -12px 36px rgba(15, 23, 42, 0.22) !important',
+          },
+        },
       },
     },
   },

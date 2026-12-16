@@ -21,7 +21,7 @@ import {
   mapAssignmentStatusToCarrierStatus,
   mergeCarrierRates,
 } from '../domain/carrier-lifecycle.js';
-import { geocodeStopLocation } from '../utils/geocode.js';
+import { geocodeStopLocation, isBroadCountryCentroid } from '../utils/geocode.js';
 import { createLogger } from '@ornate/logger';
 
 const log = createLogger('carrier-dispatch');
@@ -304,15 +304,27 @@ export async function createAssignmentForCarrierOrder(params: {
   const pickupLocation = { ...carrierOrder.pickupLocation };
   const dropLocation = { ...carrierOrder.dropLocation };
 
-  if (typeof pickupLocation.lat !== 'number' || typeof pickupLocation.lng !== 'number') {
-    const geo = await geocodeStopLocation(pickupLocation, { timeoutMs: 800, maxQueries: 2 });
+  if (
+    typeof pickupLocation.lat !== 'number' ||
+    typeof pickupLocation.lng !== 'number' ||
+    isBroadCountryCentroid(pickupLocation.lat, pickupLocation.lng)
+  ) {
+    pickupLocation.lat = undefined;
+    pickupLocation.lng = undefined;
+    const geo = await geocodeStopLocation(pickupLocation, { timeoutMs: 1000, maxQueries: 3 });
     if (geo) {
       pickupLocation.lat = geo.lat;
       pickupLocation.lng = geo.lng;
     }
   }
-  if (typeof dropLocation.lat !== 'number' || typeof dropLocation.lng !== 'number') {
-    const geo = await geocodeStopLocation(dropLocation, { timeoutMs: 800, maxQueries: 2 });
+  if (
+    typeof dropLocation.lat !== 'number' ||
+    typeof dropLocation.lng !== 'number' ||
+    isBroadCountryCentroid(dropLocation.lat, dropLocation.lng)
+  ) {
+    dropLocation.lat = undefined;
+    dropLocation.lng = undefined;
+    const geo = await geocodeStopLocation(dropLocation, { timeoutMs: 1000, maxQueries: 3 });
     if (geo) {
       dropLocation.lat = geo.lat;
       dropLocation.lng = geo.lng;
@@ -526,6 +538,12 @@ export async function syncCarrierOrderFromAssignment(params: {
 
   if (canTransitionCarrier(carrierOrder.status, targetStatus)) {
     carrierOrder.status = targetStatus;
+  }
+
+  if (assignment.pickupOtpVerified) {
+    carrierOrder.pickupOtpVerified = true;
+    carrierOrder.pickupOtpVerifiedAt =
+      carrierOrder.pickupOtpVerifiedAt || assignment.pickupOtpVerifiedAt || now;
   }
 
   if (nextAssignmentStatus === 'delivered') {
