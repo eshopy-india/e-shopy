@@ -2,14 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import {
+  Alert,
   Box,
   Button,
   Chip,
   CircularProgress,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
+  Drawer,
+  IconButton,
   InputAdornment,
   Stack,
   TextField,
@@ -18,12 +17,20 @@ import {
 } from '@mui/material';
 import {
   CheckCircle as ConfirmIcon,
+  Close as CloseIcon,
   MyLocation as GpsIcon,
   NearMe as DistanceIcon,
   Schedule as EtaIcon,
   Search as SearchIcon,
+  Settings as SettingsIcon,
 } from '@mui/icons-material';
 import type { DeliveryGeoPoint, DeliveryStopLocation } from '@ornate/types';
+import {
+  getCurrentCoords,
+  openDeviceAppSettings,
+  openDeviceLocationSettings,
+  requestLocationPermissionForMap,
+} from '../utils/permissions';
 
 interface CarrierRouteMapProps {
   pickup?: Partial<DeliveryStopLocation> | null;
@@ -354,12 +361,20 @@ export function CarrierMapPinDialog({
   onClose: () => void;
   onConfirm: (picked: PickedMapAddress) => void;
 }) {
+  const theme = useTheme();
+  const isLight = theme.palette.mode === 'light';
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markerRef = useRef<maplibregl.Marker | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [searching, setSearching] = useState(false);
   const [locating, setLocating] = useState(false);
+  const [permState, setPermState] = useState<{
+    message: string;
+    gpsHardwareOff?: boolean;
+    permanentlyDenied?: boolean;
+  } | null>(null);
+  const [awaitingSettings, setAwaitingSettings] = useState(false);
   const [picked, setPicked] = useState<PickedMapAddress>({
     lat: initialLat,
     lng: initialLng,
@@ -436,8 +451,11 @@ export function CarrierMapPinDialog({
 
       mapRef.current = map;
       markerRef.current = marker;
+      map.once('load', () => map.resize());
+      window.setTimeout(() => map.resize(), 260);
       void reverseGeocode(initialLat, initialLng);
-    }, 60);
+      void ensureMapLocationAndCenter(false);
+    }, 120);
 
     return () => {
       window.clearTimeout(timer);
@@ -447,6 +465,50 @@ export function CarrierMapPinDialog({
       mapRef.current = null;
     };
   }, [open, initialLat, initialLng]);
+
+  const ensureMapLocationAndCenter = async (centerOnCurrentGps: boolean) => {
+    const res = await requestLocationPermissionForMap();
+    if (!res.granted) {
+      setPermState({
+        message: res.message || 'Allow location access to use your live position on the map.',
+        permanentlyDenied: res.permanentlyDenied,
+      });
+      return false;
+    }
+    if (res.gpsHardwareOff) {
+      setPermState({
+        message: res.message || 'Device GPS is turned off. Turn on Location Services.',
+        gpsHardwareOff: true,
+      });
+      return false;
+    }
+    setPermState(null);
+    if (centerOnCurrentGps) {
+      const coords = await getCurrentCoords();
+      if (coords) {
+        markerRef.current?.setLngLat([coords.lng, coords.lat]);
+        mapRef.current?.flyTo({ center: [coords.lng, coords.lat], zoom: 16 });
+        await reverseGeocode(coords.lat, coords.lng);
+      }
+    }
+    return true;
+  };
+
+  // Re-check automatically after returning from Android App/Location Settings
+  useEffect(() => {
+    if (!open || !awaitingSettings) return;
+    const handleResume = () => {
+      if (document.visibilityState === 'hidden') return;
+      setAwaitingSettings(false);
+      void ensureMapLocationAndCenter(true);
+    };
+    window.addEventListener('focus', handleResume);
+    document.addEventListener('visibilitychange', handleResume);
+    return () => {
+      window.removeEventListener('focus', handleResume);
+      document.removeEventListener('visibilitychange', handleResume);
+    };
+  }, [open, awaitingSettings]);
 
   const handleSearch = async () => {
     if (!searchQuery.trim()) return;
@@ -470,28 +532,106 @@ export function CarrierMapPinDialog({
     }
   };
 
-  const handleLocateMe = () => {
-    if (!navigator.geolocation) return;
+  const handleLocateMe = async () => {
     setLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const lat = Number(pos.coords.latitude.toFixed(6));
-        const lng = Number(pos.coords.longitude.toFixed(6));
-        markerRef.current?.setLngLat([lng, lat]);
-        mapRef.current?.flyTo({ center: [lng, lat], zoom: 16 });
-        void reverseGeocode(lat, lng);
-        setLocating(false);
-      },
-      () => setLocating(false),
-      { enableHighAccuracy: true, timeout: 10000 },
-    );
+    try {
+      const ok = await ensureMapLocationAndCenter(true);
+      if (!ok) {
+        return;
+      }
+    } finally {
+      setLocating(false);
+    }
   };
 
+  const borderHairline = isLight ? '#E5E7EB' : '#1E293B';
+  const surfaceBg = isLight ? '#FFFFFF' : '#111827';
+
   return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
-      <DialogTitle sx={{ fontWeight: 800, fontSize: '1rem', pb: 1 }}>{title}</DialogTitle>
-      <DialogContent dividers sx={{ p: 2 }}>
+    <Drawer
+      anchor="bottom"
+      open={open}
+      onClose={onClose}
+      transitionDuration={{ enter: 280, exit: 200 }}
+      PaperProps={{
+        sx: {
+          borderTopLeftRadius: '18px',
+          borderTopRightRadius: '18px',
+          maxWidth: { xs: '100%', md: 680 },
+          mx: { xs: 0, md: 'auto' },
+          maxHeight: '92vh',
+          bgcolor: surfaceBg,
+          borderTop: `1px solid ${borderHairline}`,
+          boxShadow: '0 -12px 36px rgba(15, 23, 42, 0.22)',
+          overflow: 'hidden',
+          display: 'flex',
+          flexDirection: 'column',
+        },
+      }}
+    >
+      {/* Top Drag Pill & Header */}
+      <Box sx={{ pt: 1, pb: 1.25, px: 2, borderBottom: `1px solid ${borderHairline}` }}>
+        <Box
+          sx={{
+            width: 38,
+            height: 4,
+            borderRadius: 999,
+            bgcolor: isLight ? '#CBD5E1' : '#334155',
+            mx: 'auto',
+            mb: 1,
+          }}
+        />
+        <Stack direction="row" alignItems="center" justifyContent="space-between">
+          <Typography sx={{ fontWeight: 800, fontSize: '1rem' }}>{title}</Typography>
+          <IconButton size="small" onClick={onClose} aria-label="Close map picker">
+            <CloseIcon fontSize="small" />
+          </IconButton>
+        </Stack>
+      </Box>
+
+      {/* Body: Search + Larger Map + Address Preview */}
+      <Box sx={{ p: 2, overflowY: 'auto', flex: 1 }}>
         <Stack spacing={1.5}>
+          {permState && (
+            <Alert
+              severity="warning"
+              sx={{ borderRadius: '8px', alignItems: 'center' }}
+              action={
+                <Stack direction="row" spacing={0.75}>
+                  <Button
+                    size="small"
+                    variant="contained"
+                    onClick={() => void ensureMapLocationAndCenter(true)}
+                    sx={{ fontWeight: 700, fontSize: '0.72rem', py: 0.35, px: 1 }}
+                  >
+                    Allow
+                  </Button>
+                  {(permState.permanentlyDenied || permState.gpsHardwareOff) && (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      startIcon={<SettingsIcon sx={{ fontSize: 14 }} />}
+                      onClick={() => {
+                        setAwaitingSettings(true);
+                        if (permState.gpsHardwareOff) {
+                          void openDeviceLocationSettings();
+                        } else {
+                          void openDeviceAppSettings();
+                        }
+                      }}
+                      sx={{ fontWeight: 700, fontSize: '0.72rem', py: 0.35, px: 1 }}
+                    >
+                      Settings
+                    </Button>
+                  )}
+                </Stack>
+              }
+            >
+              <Typography variant="caption" sx={{ fontWeight: 600 }}>
+                {permState.message}
+              </Typography>
+            </Alert>
+          )}
           <Stack direction="row" spacing={1}>
             <TextField
               fullWidth
@@ -531,20 +671,34 @@ export function CarrierMapPinDialog({
             ref={containerRef}
             sx={{
               width: '100%',
-              height: 300,
-              borderRadius: 1.5,
+              height: { xs: '50vh', sm: 420 },
+              minHeight: 360,
+              borderRadius: '10px',
               overflow: 'hidden',
-              border: '1px solid #E5E7EB',
+              border: `1px solid ${borderHairline}`,
             }}
           />
 
-          <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>
+          <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600, lineHeight: 1.4 }}>
             {picked.formattedAddress || `Coordinates: ${picked.lat}, ${picked.lng} — tap or drag pin`}
           </Typography>
         </Stack>
-      </DialogContent>
-      <DialogActions sx={{ px: 2, py: 1.5 }}>
-        <Button onClick={onClose} color="inherit">
+      </Box>
+
+      {/* Bottom Action Bar */}
+      <Stack
+        direction="row"
+        spacing={1.25}
+        justifyContent="flex-end"
+        sx={{
+          px: 2,
+          pt: 1.25,
+          pb: 'calc(14px + env(safe-area-inset-bottom, 0px))',
+          borderTop: `1px solid ${borderHairline}`,
+          bgcolor: surfaceBg,
+        }}
+      >
+        <Button onClick={onClose} color="inherit" sx={{ fontWeight: 700 }}>
           Cancel
         </Button>
         <Button
@@ -554,10 +708,11 @@ export function CarrierMapPinDialog({
             onConfirm(picked);
             onClose();
           }}
+          sx={{ flex: { xs: 1, sm: 'none' }, px: 3, fontWeight: 800 }}
         >
           Use This Pin
         </Button>
-      </DialogActions>
-    </Dialog>
+      </Stack>
+    </Drawer>
   );
 }

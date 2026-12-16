@@ -22,6 +22,9 @@ const config: CapacitorConfig = {
       style: 'LIGHT',
       insetsHandling: 'disable',
     },
+    Geolocation: {
+      permissions: ['location', 'coarseLocation'],
+    },
   },
 };
 

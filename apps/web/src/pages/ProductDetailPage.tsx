@@ -31,6 +31,8 @@ export default function ProductDetailPage() {
   const isLight = theme.palette.mode === 'light';
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const addItem = useCartStore((s) => s.addItem);
+  const updateQuantity = useCartStore((s) => s.updateQuantity);
+  const cartItems = useCartStore((s) => s.items);
 
   const [selectedVariant, setSelectedVariant] = useState<ProductVariant | null>(null);
   const [quantity, setQuantity] = useState(1);
@@ -78,6 +80,10 @@ export default function ProductDetailPage() {
   const savingsAmount = mrp - applicablePrice;
   const isDeal = product.pricing?.dealActive;
   const isOutOfStock = (product.stock ?? 0) <= 0;
+  const activeCartQty =
+    cartItems.find(
+      (i) => i.productId === product.id && (i.variantId ?? null) === (selectedVariant?.id ?? null),
+    )?.quantity ?? 0;
 
   const images = product.images?.length
     ? [...product.images].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
@@ -436,31 +442,71 @@ export default function ProductDetailPage() {
                   </Stack>
 
                   <Stack direction="row" spacing={2}>
-                    <Button
-                      variant="outlined"
-                      size="large"
-                      fullWidth
-                      disabled={isOutOfStock}
-                      startIcon={isOutOfStock ? undefined : <CartIcon />}
-                      onClick={handleAddToCart}
-                      sx={{
-                        borderColor: isOutOfStock ? '#cbd5e1 !important' : (isLight ? '#172B30' : 'rgba(255, 255, 255, 0.3)'),
-                        color: isOutOfStock ? '#94a3b8 !important' : (isLight ? '#172B30' : '#FFFFFF'),
-                        bgcolor: isOutOfStock ? '#f1f5f9 !important' : 'transparent',
-                        cursor: isOutOfStock ? 'not-allowed' : 'pointer',
-                        py: 1.5,
-                        borderRadius: 1,
-                        fontWeight: 700,
-                        fontSize: '0.95rem',
-                        '&:hover': {
-                          borderColor: isOutOfStock ? '#cbd5e1 !important' : '#FF7900',
-                          color: isOutOfStock ? '#94a3b8 !important' : '#FF7900',
-                          bgcolor: isOutOfStock ? '#f1f5f9 !important' : (isLight ? 'rgba(255, 121, 0, 0.04)' : 'rgba(255, 121, 0, 0.1)'),
-                        },
-                      }}
-                    >
-                      {isOutOfStock ? 'Out of Stock' : 'Add to Shopping Bag'}
-                    </Button>
+                    {activeCartQty > 0 && !isOutOfStock ? (
+                      <Box
+                        sx={{
+                          flex: 1,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          borderRadius: 1,
+                          border: '1.5px solid #FF7900',
+                          bgcolor: isLight ? 'rgba(255, 121, 0, 0.08)' : 'rgba(255, 121, 0, 0.16)',
+                          px: 1,
+                        }}
+                      >
+                        <IconButton
+                          size="small"
+                          aria-label="Decrease quantity"
+                          onClick={() =>
+                            updateQuantity(product.id, selectedVariant?.id || null, activeCartQty - 1)
+                          }
+                          sx={{ color: '#FF7900' }}
+                        >
+                          <RemoveIcon fontSize="small" />
+                        </IconButton>
+                        <Typography sx={{ fontWeight: 900, fontVariantNumeric: 'tabular-nums', color: '#FF7900' }}>
+                          {activeCartQty} in Bag
+                        </Typography>
+                        <IconButton
+                          size="small"
+                          aria-label="Increase quantity"
+                          disabled={activeCartQty >= product.stock}
+                          onClick={() =>
+                            updateQuantity(product.id, selectedVariant?.id || null, activeCartQty + 1)
+                          }
+                          sx={{ color: '#FF7900' }}
+                        >
+                          <AddIcon fontSize="small" />
+                        </IconButton>
+                      </Box>
+                    ) : (
+                      <Button
+                        variant="outlined"
+                        size="large"
+                        fullWidth
+                        disabled={isOutOfStock}
+                        startIcon={isOutOfStock ? undefined : <CartIcon />}
+                        onClick={handleAddToCart}
+                        sx={{
+                          borderColor: isOutOfStock ? '#cbd5e1 !important' : (isLight ? '#172B30' : 'rgba(255, 255, 255, 0.3)'),
+                          color: isOutOfStock ? '#94a3b8 !important' : (isLight ? '#172B30' : '#FFFFFF'),
+                          bgcolor: isOutOfStock ? '#f1f5f9 !important' : 'transparent',
+                          cursor: isOutOfStock ? 'not-allowed' : 'pointer',
+                          py: 1.5,
+                          borderRadius: 1,
+                          fontWeight: 700,
+                          fontSize: '0.95rem',
+                          '&:hover': {
+                            borderColor: isOutOfStock ? '#cbd5e1 !important' : '#FF7900',
+                            color: isOutOfStock ? '#94a3b8 !important' : '#FF7900',
+                            bgcolor: isOutOfStock ? '#f1f5f9 !important' : (isLight ? 'rgba(255, 121, 0, 0.04)' : 'rgba(255, 121, 0, 0.1)'),
+                          },
+                        }}
+                      >
+                        {isOutOfStock ? 'Out of Stock' : 'Add to Shopping Bag'}
+                      </Button>
+                    )}
                     <Button
                       variant="contained"
                       size="large"
@@ -565,24 +611,70 @@ export default function ProductDetailPage() {
           </Box>
 
           <Stack direction="row" spacing={1} sx={{ flex: 1, justifyContent: 'flex-end' }}>
-            <Button
-              variant="outlined"
-              size="small"
-              disabled={isOutOfStock}
-              onClick={handleAddToCart}
-              sx={{
-                py: 0.75,
-                px: 2,
-                borderRadius: 1,
-                fontWeight: 700,
-                color: isOutOfStock ? '#94a3b8 !important' : (isLight ? '#172B30' : '#FFFFFF'),
-                borderColor: isOutOfStock ? '#cbd5e1 !important' : (isLight ? '#172B30' : 'rgba(255, 255, 255, 0.25)'),
-                bgcolor: isOutOfStock ? '#f1f5f9 !important' : 'transparent',
-                fontSize: '0.8rem',
-              }}
-            >
-              {isOutOfStock ? 'Out of Stock' : 'Add to Bag'}
-            </Button>
+            {activeCartQty > 0 && !isOutOfStock ? (
+              <Box
+                sx={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  borderRadius: 1,
+                  border: '1.5px solid #FF7900',
+                  bgcolor: isLight ? 'rgba(255, 121, 0, 0.08)' : 'rgba(255, 121, 0, 0.18)',
+                  px: 0.25,
+                }}
+              >
+                <IconButton
+                  size="small"
+                  aria-label="Decrease quantity"
+                  onClick={() =>
+                    updateQuantity(product.id, selectedVariant?.id || null, activeCartQty - 1)
+                  }
+                  sx={{ color: '#FF7900', p: 0.6 }}
+                >
+                  <RemoveIcon sx={{ fontSize: 17 }} />
+                </IconButton>
+                <Typography
+                  sx={{
+                    px: 1,
+                    fontWeight: 900,
+                    fontSize: '0.85rem',
+                    fontVariantNumeric: 'tabular-nums',
+                    color: '#FF7900',
+                  }}
+                >
+                  {activeCartQty}
+                </Typography>
+                <IconButton
+                  size="small"
+                  aria-label="Increase quantity"
+                  disabled={activeCartQty >= product.stock}
+                  onClick={() =>
+                    updateQuantity(product.id, selectedVariant?.id || null, activeCartQty + 1)
+                  }
+                  sx={{ color: '#FF7900', p: 0.6 }}
+                >
+                  <AddIcon sx={{ fontSize: 17 }} />
+                </IconButton>
+              </Box>
+            ) : (
+              <Button
+                variant="outlined"
+                size="small"
+                disabled={isOutOfStock}
+                onClick={handleAddToCart}
+                sx={{
+                  py: 0.75,
+                  px: 2,
+                  borderRadius: 1,
+                  fontWeight: 700,
+                  color: isOutOfStock ? '#94a3b8 !important' : (isLight ? '#172B30' : '#FFFFFF'),
+                  borderColor: isOutOfStock ? '#cbd5e1 !important' : (isLight ? '#172B30' : 'rgba(255, 255, 255, 0.25)'),
+                  bgcolor: isOutOfStock ? '#f1f5f9 !important' : 'transparent',
+                  fontSize: '0.8rem',
+                }}
+              >
+                {isOutOfStock ? 'Out of Stock' : 'Add to Bag'}
+              </Button>
+            )}
             <Button
               variant="contained"
               size="small"

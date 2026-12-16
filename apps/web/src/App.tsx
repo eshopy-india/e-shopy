@@ -8,6 +8,7 @@ import ScrollToTop from './components/ScrollToTop.tsx';
 import GuestRoute from './components/GuestRoute.tsx';
 import ProtectedRoute from './components/ProtectedRoute.tsx';
 import AppUpdateBanner from './components/AppUpdateBanner.tsx';
+import AppPermissionsPrompt from './components/AppPermissionsPrompt.tsx';
 import { lazyWithRetry } from './utils/lazyWithRetry.ts';
 import { isNativeApp } from './utils/platform.ts';
 
@@ -86,6 +87,7 @@ export default function App() {
     <ErrorBoundary>
       <ScrollToTop />
       <AppUpdateBanner />
+      <AppPermissionsPrompt />
       <Suspense fallback={<PageLoader />}>
         <Routes>
           <Route element={<StorefrontLayout />}>

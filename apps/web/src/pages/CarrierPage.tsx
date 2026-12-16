@@ -7,7 +7,6 @@ import {
   Button,
   Chip,
   CircularProgress,
-  Collapse,
   Container,
   Divider,
   FormControlLabel,
@@ -28,18 +27,20 @@ import {
 import {
   AccountBalanceWalletOutlined as WalletIcon,
   AirportShuttle as VanIcon,
+  ArrowBack as BackIcon,
   ArrowForward as ArrowIcon,
   CheckCircle as CheckIcon,
   DirectionsCar as CarIcon,
+  EditOutlined as EditIcon,
   ElectricRickshaw as AutoIcon,
-  ExpandLess as CollapseIcon,
-  ExpandMore as ExpandIcon,
+  FiberManualRecord as DotIcon,
   Inventory2Outlined as ParcelIcon,
   LocalShipping as MiniTruckIcon,
   MapOutlined as MapPinIcon,
   MyLocation as GpsIcon,
   NearMe as RouteIcon,
   Payment as RazorpayIcon,
+  RadioButtonUnchecked as PendingDotIcon,
   Refresh as RefreshIcon,
   TwoWheeler as BikeIcon,
   WarningAmberRounded as FragileIcon,
@@ -66,6 +67,12 @@ import CarrierRouteMap, {
   CarrierMapPinDialog,
   type PickedMapAddress,
 } from '../components/CarrierRouteMap';
+import {
+  getCurrentCoords,
+  openDeviceAppSettings,
+  openDeviceLocationSettings,
+  requestLocationPermissionForMap,
+} from '../utils/permissions';
 
 const VEHICLE_META: Array<{
   key: CarrierVehicleOptionKey;
@@ -167,7 +174,7 @@ export default function CarrierPage() {
   const { user, isAuthenticated } = useAuthStore();
 
   const [tab, setTab] = useState<0 | 1>(0);
-  const [mobileMapOpen, setMobileMapOpen] = useState(true);
+  const [mobileStep, setMobileStep] = useState<1 | 2 | 3 | 4>(1);
   const [pickup, setPickup] = useState<DeliveryStopLocation>(() => ({
     ...EMPTY_STOP,
     name: user?.name || '',
@@ -201,6 +208,9 @@ export default function CarrierPage() {
         if (parsed.weightLabel) setWeightLabel(parsed.weightLabel);
         if (typeof parsed.isFragile === 'boolean') setIsFragile(parsed.isFragile);
         if (parsed.deliveryInstructions) setDeliveryInstructions(parsed.deliveryInstructions);
+        if (parsed.pickup?.line1 && parsed.drop?.line1 && parsed.description) {
+          setMobileStep(4);
+        }
         sessionStorage.removeItem(CARRIER_DRAFT_KEY);
       }
     } catch {
@@ -276,12 +286,22 @@ export default function CarrierPage() {
     [pickup.lat, pickup.lng, pickup.pincode, pickup.city, drop.lat, drop.lng, drop.pincode, drop.city],
   );
 
-  const canFetchQuote = Boolean(
-    (typeof pickup.lat === 'number' && typeof drop.lat === 'number') ||
-      (pickup.pincode.trim().length >= 6 && drop.pincode.trim().length >= 6),
+  const hasPickupLocation = Boolean(
+    (typeof pickup.lat === 'number' && typeof pickup.lng === 'number') ||
+      (pickup.line1.trim().length > 0 && pickup.city.trim().length > 0 && pickup.pincode.trim().length >= 6),
   );
+  const hasDropLocation = Boolean(
+    (typeof drop.lat === 'number' && typeof drop.lng === 'number') ||
+      (drop.line1.trim().length > 0 && drop.city.trim().length > 0 && drop.pincode.trim().length >= 6),
+  );
+  const canFetchQuote = hasPickupLocation && hasDropLocation;
 
-  const { data: quoteData, isFetching: isFetchingQuote } = useQuery<CarrierQuoteResponse | null>({
+  const {
+    data: quoteData,
+    isFetching: isFetchingQuote,
+    isError: isQuoteError,
+    refetch: refetchQuote,
+  } = useQuery<CarrierQuoteResponse | null>({
     queryKey: ['carrier-quote', ...quoteKey],
     queryFn: async () => {
       const { data } = await api.post('/carrier/quote', {
@@ -295,24 +315,18 @@ export default function CarrierPage() {
   });
 
   const selectedQuoteOption: CarrierQuoteOption | undefined = useMemo(() => {
+    if (!canFetchQuote) return undefined;
     return quoteData?.vehicles?.find((v) => v.vehicleKey === selectedVehicle);
-  }, [quoteData, selectedVehicle]);
+  }, [canFetchQuote, quoteData, selectedVehicle]);
 
-  const fallbackBasePaise: Record<CarrierVehicleOptionKey, number> = {
-    two_wheeler: 4100,
-    three_wheeler: 13500,
-    car: 15600,
-    van: 31400,
-    mini_truck: 47100,
-  };
-
-  const estimatedTotalPaise =
-    selectedQuoteOption?.totalFarePaise ?? fallbackBasePaise[selectedVehicle];
+  const hasLiveQuote = Boolean(canFetchQuote && quoteData && selectedQuoteOption);
+  const estimatedTotalPaise = selectedQuoteOption?.totalFarePaise ?? 0;
   const availableWalletPaise = walletData?.balance ?? (user?.walletBalance ?? 0);
-  const walletAppliedPaise = useWallet
-    ? Math.min(availableWalletPaise, estimatedTotalPaise)
+  const walletAppliedPaise =
+    hasLiveQuote && useWallet ? Math.min(availableWalletPaise, estimatedTotalPaise) : 0;
+  const razorpayPayablePaise = hasLiveQuote
+    ? Math.max(0, estimatedTotalPaise - walletAppliedPaise)
     : 0;
-  const razorpayPayablePaise = Math.max(0, estimatedTotalPaise - walletAppliedPaise);
 
   const applySavedAddress = (addr: Address, target: 'pickup' | 'drop') => {
     const next: DeliveryStopLocation = {
@@ -328,50 +342,62 @@ export default function CarrierPage() {
     else setDrop(next);
   };
 
-  const handleUseCurrentGpsForPickup = () => {
-    if (!navigator.geolocation) {
-      setFormError('Browser location is unavailable. Use "Pin on Map" instead.');
-      return;
-    }
+  const handleUseCurrentGpsForPickup = async () => {
     setLocatingPickup(true);
     setFormError(null);
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const lat = Number(pos.coords.latitude.toFixed(6));
-        const lng = Number(pos.coords.longitude.toFixed(6));
-        try {
-          const resp = await fetch(
-            `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`,
+    try {
+      const perm = await requestLocationPermissionForMap();
+      if (!perm.granted) {
+        if (perm.permanentlyDenied) {
+          setFormError(
+            'Location permission was denied. Tap "Pin on Map" or enable Location in App Settings.',
           );
-          if (resp.ok) {
-            const json = (await resp.json()) as { address?: Record<string, string> };
-            const a = json.address || {};
-            setPickup((prev) => ({
-              ...prev,
-              lat,
-              lng,
-              line1:
-                [a.house_number, a.road || a.suburb || a.neighbourhood].filter(Boolean).join(', ') ||
-                prev.line1,
-              city: a.city || a.town || a.village || a.suburb || prev.city,
-              state: a.state || prev.state,
-              pincode: a.postcode || prev.pincode,
-            }));
-          } else {
-            setPickup((prev) => ({ ...prev, lat, lng }));
-          }
-        } catch {
-          setPickup((prev) => ({ ...prev, lat, lng }));
-        } finally {
-          setLocatingPickup(false);
+          await openDeviceAppSettings();
+        } else {
+          setFormError(perm.message || 'Location permission denied. Tap "Pin on Map" instead.');
         }
-      },
-      () => {
-        setLocatingPickup(false);
-        setFormError('Location permission denied. Tap "Pin on Map" to choose your pickup spot.');
-      },
-      { enableHighAccuracy: true, timeout: 10000 },
-    );
+        return;
+      }
+      if (perm.gpsHardwareOff) {
+        setFormError('Device GPS is turned off. Please turn on Location Services.');
+        await openDeviceLocationSettings();
+        return;
+      }
+
+      const coords = await getCurrentCoords();
+      if (!coords) {
+        setFormError('Could not read GPS location. Tap "Pin on Map" to choose your pickup spot.');
+        return;
+      }
+
+      const { lat, lng } = coords;
+      try {
+        const resp = await fetch(
+          `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`,
+        );
+        if (resp.ok) {
+          const json = (await resp.json()) as { address?: Record<string, string> };
+          const a = json.address || {};
+          setPickup((prev) => ({
+            ...prev,
+            lat,
+            lng,
+            line1:
+              [a.house_number, a.road || a.suburb || a.neighbourhood].filter(Boolean).join(', ') ||
+              prev.line1,
+            city: a.city || a.town || a.village || a.suburb || prev.city,
+            state: a.state || prev.state,
+            pincode: a.postcode || prev.pincode,
+          }));
+        } else {
+          setPickup((prev) => ({ ...prev, lat, lng }));
+        }
+      } catch {
+        setPickup((prev) => ({ ...prev, lat, lng }));
+      }
+    } finally {
+      setLocatingPickup(false);
+    }
   };
 
   const handleMapConfirm = (picked: PickedMapAddress) => {
@@ -544,9 +570,692 @@ export default function CarrierPage() {
     }
   };
 
+  const goToMobileStep = (step: 1 | 2 | 3 | 4) => {
+    setFormError(null);
+    setMobileStep(step);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const handleMobileNextFromPickup = () => {
+    const cleanPhone = pickup.phone.replace(/\D/g, '');
+    if (
+      !pickup.name.trim() ||
+      cleanPhone.length < 10 ||
+      !pickup.line1.trim() ||
+      !pickup.city.trim() ||
+      pickup.pincode.trim().length < 6
+    ) {
+      setFormError('Fill sender name, 10-digit phone, pickup street, city, and 6-digit pincode.');
+      return;
+    }
+    goToMobileStep(2);
+  };
+
+  const handleMobileNextFromDrop = () => {
+    const cleanPhone = drop.phone.replace(/\D/g, '');
+    if (
+      !drop.name.trim() ||
+      cleanPhone.length < 10 ||
+      !drop.line1.trim() ||
+      !drop.city.trim() ||
+      drop.pincode.trim().length < 6
+    ) {
+      setFormError('Fill receiver name, 10-digit phone (for Firebase OTP), delivery street, city, and 6-digit pincode.');
+      return;
+    }
+    goToMobileStep(3);
+  };
+
+  const handleMobileNextFromPackage = () => {
+    if (!description.trim()) {
+      setFormError('Describe the parcel, gift, or product before viewing vehicles & fares.');
+      return;
+    }
+    goToMobileStep(4);
+  };
+
   const borderHairline = isLight ? '#E5E7EB' : '#1E293B';
   const surfaceBg = isLight ? '#FFFFFF' : '#111827';
   const subtleBg = isLight ? '#F5F6F7' : '#0B0F19';
+  const selectedVehicleLabel = VEHICLE_META.find((v) => v.key === selectedVehicle)?.label || 'Carrier';
+
+  const renderPickupFields = () => (
+    <Box
+      sx={{
+        pl: 2,
+        borderLeft: '2.5px solid #FF7900',
+        pb: isMobile ? 0.5 : 2.5,
+        position: 'relative',
+      }}
+    >
+      <Stack
+        direction="row"
+        justifyContent="space-between"
+        alignItems="center"
+        flexWrap="wrap"
+        gap={1}
+        sx={{ mb: 1.25 }}
+      >
+        <Typography variant="caption" sx={{ fontWeight: 800, color: '#FF7900', letterSpacing: '0.05em' }}>
+          PICKUP FROM (SENDER)
+        </Typography>
+        <Stack direction="row" spacing={0.75}>
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={handleUseCurrentGpsForPickup}
+            disabled={locatingPickup}
+            startIcon={locatingPickup ? <CircularProgress size={12} /> : <GpsIcon sx={{ fontSize: 15 }} />}
+            sx={{ py: 0.35, px: 1.1, fontSize: '0.73rem' }}
+          >
+            Use GPS
+          </Button>
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() => setMapDialogTarget('pickup')}
+            startIcon={<MapPinIcon sx={{ fontSize: 15 }} />}
+            sx={{ py: 0.35, px: 1.1, fontSize: '0.73rem' }}
+          >
+            Pin on Map
+          </Button>
+        </Stack>
+      </Stack>
+
+      {savedAddresses.length > 0 && (
+        <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mb: 1.25 }}>
+          {savedAddresses.slice(0, 3).map((addr) => (
+            <Chip
+              key={addr.id}
+              size="small"
+              label={`${addr.label || 'Saved'}: ${addr.city} ${addr.pincode}`}
+              onClick={() => applySavedAddress(addr, 'pickup')}
+              sx={{
+                fontSize: '0.72rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+                bgcolor: isLight ? '#F5F6F7' : '#1E293B',
+              }}
+            />
+          ))}
+        </Stack>
+      )}
+
+      <Grid container spacing={1.25}>
+        <Grid item xs={12} sm={6}>
+          <TextField
+            fullWidth
+            size="small"
+            label="Sender Name"
+            value={pickup.name}
+            onChange={(e) => setPickup((p) => ({ ...p, name: e.target.value }))}
+          />
+        </Grid>
+        <Grid item xs={12} sm={6}>
+          <TextField
+            fullWidth
+            size="small"
+            label="Sender Phone"
+            value={pickup.phone}
+            onChange={(e) =>
+              setPickup((p) => ({ ...p, phone: e.target.value.replace(/\D/g, '').slice(0, 10) }))
+            }
+            InputProps={{
+              startAdornment: <InputAdornment position="start">+91</InputAdornment>,
+            }}
+          />
+        </Grid>
+        <Grid item xs={12}>
+          <TextField
+            fullWidth
+            size="small"
+            label="Pickup Street / Flat / Building"
+            value={pickup.line1}
+            onChange={(e) => setPickup((p) => ({ ...p, line1: e.target.value }))}
+          />
+        </Grid>
+        <Grid item xs={12} sm={4}>
+          <TextField
+            fullWidth
+            size="small"
+            label="Landmark (Optional)"
+            value={pickup.line2 || ''}
+            onChange={(e) => setPickup((p) => ({ ...p, line2: e.target.value }))}
+          />
+        </Grid>
+        <Grid item xs={6} sm={4}>
+          <TextField
+            fullWidth
+            size="small"
+            label="City"
+            value={pickup.city}
+            onChange={(e) => setPickup((p) => ({ ...p, city: e.target.value }))}
+          />
+        </Grid>
+        <Grid item xs={6} sm={4}>
+          <TextField
+            fullWidth
+            size="small"
+            label="Pincode"
+            value={pickup.pincode}
+            onChange={(e) =>
+              setPickup((p) => ({ ...p, pincode: e.target.value.replace(/\D/g, '').slice(0, 6) }))
+            }
+          />
+        </Grid>
+      </Grid>
+    </Box>
+  );
+
+  const renderDropFields = () => (
+    <Box
+      sx={{
+        pl: 2,
+        borderLeft: `2.5px solid ${isLight ? '#172B30' : '#10B981'}`,
+        pt: 0.5,
+      }}
+    >
+      <Stack
+        direction="row"
+        justifyContent="space-between"
+        alignItems="center"
+        flexWrap="wrap"
+        gap={1}
+        sx={{ mb: 1.25 }}
+      >
+        <Typography
+          variant="caption"
+          sx={{
+            fontWeight: 800,
+            color: isLight ? '#172B30' : '#10B981',
+            letterSpacing: '0.05em',
+          }}
+        >
+          DELIVER TO (RECEIVER · FIREBASE OTP VERIFIED)
+        </Typography>
+        <Button
+          size="small"
+          variant="outlined"
+          onClick={() => setMapDialogTarget('drop')}
+          startIcon={<MapPinIcon sx={{ fontSize: 15 }} />}
+          sx={{ py: 0.35, px: 1.1, fontSize: '0.73rem' }}
+        >
+          Pin Drop on Map
+        </Button>
+      </Stack>
+
+      {savedAddresses.length > 0 && (
+        <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mb: 1.25 }}>
+          {savedAddresses.slice(0, 3).map((addr) => (
+            <Chip
+              key={`drop-${addr.id}`}
+              size="small"
+              label={`${addr.label || 'Saved'}: ${addr.city} ${addr.pincode}`}
+              onClick={() => applySavedAddress(addr, 'drop')}
+              sx={{
+                fontSize: '0.72rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+                bgcolor: isLight ? '#F5F6F7' : '#1E293B',
+              }}
+            />
+          ))}
+        </Stack>
+      )}
+
+      <Grid container spacing={1.25}>
+        <Grid item xs={12} sm={6}>
+          <TextField
+            fullWidth
+            size="small"
+            label="Receiver Name"
+            value={drop.name}
+            onChange={(e) => setDrop((d) => ({ ...d, name: e.target.value }))}
+          />
+        </Grid>
+        <Grid item xs={12} sm={6}>
+          <TextField
+            fullWidth
+            size="small"
+            label="Receiver Phone (OTP sent here)"
+            value={drop.phone}
+            onChange={(e) =>
+              setDrop((d) => ({ ...d, phone: e.target.value.replace(/\D/g, '').slice(0, 10) }))
+            }
+            InputProps={{
+              startAdornment: <InputAdornment position="start">+91</InputAdornment>,
+            }}
+          />
+        </Grid>
+        <Grid item xs={12}>
+          <TextField
+            fullWidth
+            size="small"
+            label="Delivery Address (House / Shop / Street)"
+            value={drop.line1}
+            onChange={(e) => setDrop((d) => ({ ...d, line1: e.target.value }))}
+          />
+        </Grid>
+        <Grid item xs={12} sm={4}>
+          <TextField
+            fullWidth
+            size="small"
+            label="Landmark (Optional)"
+            value={drop.line2 || ''}
+            onChange={(e) => setDrop((d) => ({ ...d, line2: e.target.value }))}
+          />
+        </Grid>
+        <Grid item xs={6} sm={4}>
+          <TextField
+            fullWidth
+            size="small"
+            label="City"
+            value={drop.city}
+            onChange={(e) => setDrop((d) => ({ ...d, city: e.target.value }))}
+          />
+        </Grid>
+        <Grid item xs={6} sm={4}>
+          <TextField
+            fullWidth
+            size="small"
+            label="Pincode"
+            value={drop.pincode}
+            onChange={(e) =>
+              setDrop((d) => ({ ...d, pincode: e.target.value.replace(/\D/g, '').slice(0, 6) }))
+            }
+          />
+        </Grid>
+      </Grid>
+    </Box>
+  );
+
+  const renderPackageFields = () => (
+    <>
+      <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mb: 1.75 }}>
+        {PACKAGE_CATEGORIES.map((c) => {
+          const active = category === c.value;
+          return (
+            <Chip
+              key={c.value}
+              label={c.label}
+              onClick={() => setCategory(c.value)}
+              sx={{
+                fontWeight: 700,
+                fontSize: '0.78rem',
+                bgcolor: active ? '#FF7900' : isLight ? '#F5F6F7' : '#1E293B',
+                color: active ? '#FFFFFF' : 'text.primary',
+                cursor: 'pointer',
+                '&:hover': {
+                  bgcolor: active ? '#E85D04' : undefined,
+                },
+              }}
+            />
+          );
+        })}
+      </Stack>
+
+      <Grid container spacing={1.5}>
+        <Grid item xs={12} sm={7}>
+          <TextField
+            fullWidth
+            size="small"
+            label="What are you sending?"
+            placeholder="e.g. Birthday gift box, sealed laptop, cake carton..."
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+        </Grid>
+        <Grid item xs={12} sm={5}>
+          <TextField
+            select
+            fullWidth
+            size="small"
+            label="Approx. Weight"
+            value={weightLabel}
+            onChange={(e) => setWeightLabel(e.target.value)}
+          >
+            {WEIGHT_OPTIONS.map((w) => (
+              <MenuItem key={w} value={w}>
+                {w}
+              </MenuItem>
+            ))}
+          </TextField>
+        </Grid>
+        <Grid item xs={12}>
+          <TextField
+            fullWidth
+            size="small"
+            multiline
+            rows={2}
+            label="Delivery Instructions for Rider (Optional)"
+            placeholder="e.g. Call receiver at main gate, keep upright, fragile gift..."
+            value={deliveryInstructions}
+            onChange={(e) => setDeliveryInstructions(e.target.value)}
+          />
+        </Grid>
+        <Grid item xs={12}>
+          <FormControlLabel
+            control={
+              <Switch
+                checked={isFragile}
+                onChange={(e) => setIsFragile(e.target.checked)}
+                color="warning"
+              />
+            }
+            label={
+              <Stack direction="row" spacing={0.75} alignItems="center">
+                <FragileIcon sx={{ fontSize: 18, color: '#F59E0B' }} />
+                <Typography variant="body2" fontWeight={700}>
+                  Fragile parcel — handle with extra care
+                </Typography>
+              </Stack>
+            }
+          />
+        </Grid>
+      </Grid>
+    </>
+  );
+
+  const renderVehicleList = () => {
+    if (canFetchQuote && isFetchingQuote && !quoteData) {
+      return (
+        <Box sx={{ py: 4, textAlign: 'center' }}>
+          <CircularProgress size={26} sx={{ color: '#FF7900', mb: 1.25 }} />
+          <Typography variant="body2" fontWeight={700}>
+            Calculating live fares for your route...
+          </Typography>
+          <Typography variant="caption" color="text.secondary">
+            Matching road distance and nearest vehicles
+          </Typography>
+        </Box>
+      );
+    }
+
+    if (canFetchQuote && isQuoteError && !quoteData) {
+      return (
+        <Alert
+          severity="warning"
+          sx={{ borderRadius: '8px' }}
+          action={
+            <Button size="small" color="inherit" onClick={() => void refetchQuote()}>
+              Retry
+            </Button>
+          }
+        >
+          Could not fetch route fare right now. Tap Retry to calculate exact fares.
+        </Alert>
+      );
+    }
+
+    return (
+      <Stack spacing={1.1}>
+        {VEHICLE_META.map((v) => {
+          const liveQuote = canFetchQuote
+            ? quoteData?.vehicles?.find((q) => q.vehicleKey === v.key)
+            : undefined;
+          const isSelected = selectedVehicle === v.key;
+          const IconComp = v.Icon;
+          const nearbyCount = liveQuote?.nearbyRidersCount;
+
+          return (
+            <Box
+              key={v.key}
+              onClick={() => setSelectedVehicle(v.key)}
+              role="button"
+              tabIndex={0}
+              sx={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 1.5,
+                p: 1.5,
+                borderRadius: '8px',
+                cursor: 'pointer',
+                border: isSelected ? '1.5px solid #FF7900' : `1px solid ${borderHairline}`,
+                bgcolor: isSelected
+                  ? isLight
+                    ? 'rgba(255, 121, 0, 0.05)'
+                    : 'rgba(255, 121, 0, 0.12)'
+                  : 'transparent',
+                transition: 'border-color 0.15s ease, background-color 0.15s ease',
+                '&:hover': {
+                  borderColor: isSelected ? '#FF7900' : '#94A3B8',
+                },
+              }}
+            >
+              <Stack direction="row" spacing={1.5} alignItems="center" sx={{ minWidth: 0 }}>
+                <Box
+                  sx={{
+                    width: 44,
+                    height: 44,
+                    borderRadius: '8px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    bgcolor: isSelected ? '#FF7900' : isLight ? '#F5F6F7' : '#1E293B',
+                    color: isSelected ? '#FFFFFF' : isLight ? '#172B30' : '#E2E8F0',
+                    flexShrink: 0,
+                  }}
+                >
+                  <IconComp sx={{ fontSize: 24 }} />
+                </Box>
+                <Box sx={{ minWidth: 0 }}>
+                  <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
+                    <Typography variant="subtitle2" fontWeight={800}>
+                      {v.label}
+                    </Typography>
+                    <Chip
+                      size="small"
+                      label={v.capacity}
+                      sx={{
+                        height: 20,
+                        fontSize: '0.67rem',
+                        fontWeight: 700,
+                        bgcolor: isLight ? '#F1F5F9' : '#1E293B',
+                      }}
+                    />
+                  </Stack>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.2 }}>
+                    {liveQuote
+                      ? `${liveQuote.dimensionsLabel} · ~${liveQuote.etaMinutes} min · ${
+                          nearbyCount && nearbyCount > 0
+                            ? `${nearbyCount} rider${nearbyCount > 1 ? 's' : ''} nearby`
+                            : 'Dispatch queue'
+                        }`
+                      : `${v.baseHint} · ${v.capacity}`}
+                  </Typography>
+                </Box>
+              </Stack>
+
+              <Box sx={{ textAlign: 'right', flexShrink: 0 }}>
+                {liveQuote ? (
+                  <>
+                    <Typography
+                      variant="subtitle1"
+                      sx={{
+                        fontWeight: 900,
+                        fontVariantNumeric: 'tabular-nums',
+                        color: isSelected ? '#FF7900' : 'text.primary',
+                      }}
+                    >
+                      {formatRupees(liveQuote.totalFarePaise)}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.68rem' }}>
+                      Exact fare
+                    </Typography>
+                  </>
+                ) : (
+                  <Chip
+                    size="small"
+                    label={isFetchingQuote ? 'Calculating...' : 'Select route'}
+                    sx={{
+                      height: 24,
+                      fontSize: '0.7rem',
+                      fontWeight: 700,
+                      bgcolor: isLight ? '#F5F6F7' : '#1E293B',
+                      color: 'text.secondary',
+                    }}
+                  />
+                )}
+              </Box>
+            </Box>
+          );
+        })}
+      </Stack>
+    );
+  };
+
+  const renderPaymentDetails = () => (
+    <>
+      <Box
+        sx={{
+          p: 1.5,
+          mb: 1.75,
+          borderRadius: '8px',
+          border: `1px solid ${borderHairline}`,
+          bgcolor: subtleBg,
+        }}
+      >
+        <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
+          <RazorpayIcon sx={{ fontSize: 18, color: '#FF7900' }} />
+          <Typography variant="body2" fontWeight={800}>
+            Online Payment (Razorpay) + Wallet
+          </Typography>
+        </Stack>
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
+          Pay securely via UPI, Cards, NetBanking (Razorpay) or E-Shopy Wallet. Cash on delivery is disabled for Carrier bookings.
+        </Typography>
+
+        {isAuthenticated && (
+          <Box
+            sx={{
+              pt: 1,
+              borderTop: `1px dashed ${borderHairline}`,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+            }}
+          >
+            <Stack direction="row" spacing={1} alignItems="center">
+              <WalletIcon sx={{ fontSize: 18, color: '#10B981' }} />
+              <Box>
+                <Typography variant="caption" fontWeight={800} display="block">
+                  Use E-Shopy Wallet
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  Available: {formatRupees(availableWalletPaise)}
+                </Typography>
+              </Box>
+            </Stack>
+            <Switch
+              size="small"
+              checked={useWallet}
+              disabled={availableWalletPaise <= 0 || !hasLiveQuote}
+              onChange={(e) => setUseWallet(e.target.checked)}
+            />
+          </Box>
+        )}
+      </Box>
+
+      {hasLiveQuote && selectedQuoteOption ? (
+        <Stack spacing={0.85} sx={{ mb: 2 }}>
+          <Stack direction="row" justifyContent="space-between">
+            <Typography variant="body2" color="text.secondary">
+              Base Fare ({selectedVehicleLabel})
+            </Typography>
+            <Typography variant="body2" fontWeight={700} sx={{ fontVariantNumeric: 'tabular-nums' }}>
+              {formatRupees(selectedQuoteOption.baseFarePaise)}
+            </Typography>
+          </Stack>
+          {selectedQuoteOption.distanceFarePaise > 0 && (
+            <Stack direction="row" justifyContent="space-between">
+              <Typography variant="body2" color="text.secondary">
+                Distance Charge ({selectedQuoteOption.distanceKm} km)
+              </Typography>
+              <Typography variant="body2" fontWeight={700} sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                {formatRupees(selectedQuoteOption.distanceFarePaise)}
+              </Typography>
+            </Stack>
+          )}
+          <Stack direction="row" justifyContent="space-between">
+            <Typography variant="body2" color="text.secondary">
+              GST (5%)
+            </Typography>
+            <Typography variant="body2" fontWeight={700} sx={{ fontVariantNumeric: 'tabular-nums' }}>
+              {formatRupees(selectedQuoteOption.gstPaise)}
+            </Typography>
+          </Stack>
+          {walletAppliedPaise > 0 && (
+            <Stack direction="row" justifyContent="space-between">
+              <Typography variant="body2" sx={{ color: '#10B981', fontWeight: 700 }}>
+                Wallet Applied
+              </Typography>
+              <Typography
+                variant="body2"
+                sx={{ color: '#10B981', fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}
+              >
+                -{formatRupees(walletAppliedPaise)}
+              </Typography>
+            </Stack>
+          )}
+          <Divider sx={{ my: 0.5 }} />
+          <Stack direction="row" justifyContent="space-between" alignItems="center">
+            <Typography variant="subtitle1" fontWeight={800}>
+              Total Payable
+            </Typography>
+            <Typography
+              variant="h6"
+              sx={{ fontWeight: 900, color: '#FF7900', fontVariantNumeric: 'tabular-nums' }}
+            >
+              {formatRupees(razorpayPayablePaise > 0 ? razorpayPayablePaise : estimatedTotalPaise)}
+            </Typography>
+          </Stack>
+        </Stack>
+      ) : (
+        <Box
+          sx={{
+            p: 1.5,
+            mb: 2,
+            borderRadius: '8px',
+            border: `1px dashed ${borderHairline}`,
+            bgcolor: subtleBg,
+          }}
+        >
+          <Typography variant="caption" fontWeight={800} display="block" sx={{ mb: 1 }}>
+            {isFetchingQuote ? 'CALCULATING LIVE FARE...' : 'ROUTE REQUIRED FOR FARE'}
+          </Typography>
+          <Stack spacing={0.75}>
+            <Stack direction="row" spacing={1} alignItems="center">
+              {hasPickupLocation ? (
+                <CheckIcon sx={{ fontSize: 16, color: '#10B981' }} />
+              ) : (
+                <PendingDotIcon sx={{ fontSize: 16, color: '#94A3B8' }} />
+              )}
+              <Typography variant="caption" color={hasPickupLocation ? 'text.primary' : 'text.secondary'}>
+                {hasPickupLocation
+                  ? `Pickup ready${pickup.city ? `: ${pickup.city}` : ''}`
+                  : 'Select or enter pickup location'}
+              </Typography>
+            </Stack>
+            <Stack direction="row" spacing={1} alignItems="center">
+              {hasDropLocation ? (
+                <CheckIcon sx={{ fontSize: 16, color: '#10B981' }} />
+              ) : (
+                <PendingDotIcon sx={{ fontSize: 16, color: '#94A3B8' }} />
+              )}
+              <Typography variant="caption" color={hasDropLocation ? 'text.primary' : 'text.secondary'}>
+                {hasDropLocation
+                  ? `Drop ready${drop.city ? `: ${drop.city}` : ''}`
+                  : 'Select or enter delivery drop location'}
+              </Typography>
+            </Stack>
+          </Stack>
+        </Box>
+      )}
+    </>
+  );
 
   return (
     <Box sx={{ bgcolor: subtleBg, minHeight: '85vh', pb: { xs: 10, md: 8 }, pt: { xs: 1.5, md: 3 } }}>
@@ -591,7 +1300,11 @@ export default function CarrierPage() {
                 }}
               />
             </Stack>
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.3 }}>
+            <Typography
+              variant="body2"
+              color="text.secondary"
+              sx={{ mt: 0.3, display: { xs: tab === 0 ? 'none' : 'block', sm: 'block' } }}
+            >
               Send parcels, gifts, or bulk loads across the city — auto-dispatched to the nearest rider in your chosen vehicle.
             </Typography>
           </Box>
@@ -639,530 +1352,197 @@ export default function CarrierPage() {
         </Stack>
 
         {tab === 0 ? (
-          <Grid container spacing={2.5} alignItems="flex-start">
-            {/* Mobile Collapsible Live Route Preview */}
-            {isMobile && (
-              <Grid item xs={12}>
-                <Paper
-                  elevation={0}
-                  sx={{
-                    p: 1.25,
-                    border: `1px solid ${borderHairline}`,
-                    bgcolor: surfaceBg,
-                    borderRadius: '8px',
-                  }}
-                >
-                  <Stack
-                    direction="row"
-                    justifyContent="space-between"
-                    alignItems="center"
-                    onClick={() => setMobileMapOpen((v) => !v)}
-                    sx={{ cursor: 'pointer', mb: mobileMapOpen ? 1 : 0 }}
-                  >
-                    <Stack direction="row" spacing={0.75} alignItems="center">
-                      <RouteIcon sx={{ fontSize: 18, color: '#FF7900' }} />
-                      <Typography variant="subtitle2" fontWeight={800}>
-                        Live Route Preview
-                        {quoteData ? ` · ${quoteData.distanceKm} km` : ''}
-                      </Typography>
-                    </Stack>
-                    <IconButton size="small">
-                      {mobileMapOpen ? <CollapseIcon fontSize="small" /> : <ExpandIcon fontSize="small" />}
-                    </IconButton>
-                  </Stack>
-                  <Collapse in={mobileMapOpen}>
-                    <CarrierRouteMap pickup={pickup} drop={drop} height={190} />
-                  </Collapse>
-                </Paper>
-              </Grid>
-            )}
-
-            {/* LEFT WORKBENCH: Route Stops + Vehicle Selection + Parcel Manifest */}
-            <Grid item xs={12} md={7}>
-              <Stack spacing={2.25}>
-                {formError && (
-                  <Alert severity="error" onClose={() => setFormError(null)} sx={{ borderRadius: '8px' }}>
-                    {formError}
-                  </Alert>
-                )}
-
-                {/* 1. PICKUP & DROP STOPS */}
-                <Paper
-                  elevation={0}
-                  sx={{
-                    p: { xs: 2, md: 2.5 },
-                    border: `1px solid ${borderHairline}`,
-                    bgcolor: surfaceBg,
-                    borderRadius: '8px',
-                  }}
-                >
-                  <Typography variant="subtitle1" fontWeight={800} sx={{ mb: 2 }}>
-                    1. Pickup &amp; Delivery Route
-                  </Typography>
-
-                  {/* Pickup Block */}
-                  <Box
-                    sx={{
-                      pl: 2,
-                      borderLeft: '2.5px solid #FF7900',
-                      pb: 2.5,
-                      position: 'relative',
-                    }}
-                  >
-                    <Stack
-                      direction="row"
-                      justifyContent="space-between"
-                      alignItems="center"
-                      flexWrap="wrap"
-                      gap={1}
-                      sx={{ mb: 1.25 }}
+          isMobile ? (
+            /* MOBILE: STEP-BY-STEP OLA / UBER / RAPIDO FLOW */
+            <Stack spacing={1.75}>
+              {/* 4-Step Progress Rail */}
+              <Paper
+                elevation={0}
+                sx={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(4, 1fr)',
+                  border: `1px solid ${borderHairline}`,
+                  bgcolor: surfaceBg,
+                  borderRadius: '8px',
+                  overflow: 'hidden',
+                }}
+              >
+                {[
+                  { num: 1 as const, label: 'Pickup' },
+                  { num: 2 as const, label: 'Drop' },
+                  { num: 3 as const, label: 'Parcel' },
+                  { num: 4 as const, label: 'Vehicles' },
+                ].map((s) => {
+                  const isActive = mobileStep === s.num;
+                  const isDone = mobileStep > s.num;
+                  const canTap = isDone;
+                  return (
+                    <Box
+                      key={s.num}
+                      onClick={() => {
+                        if (canTap) goToMobileStep(s.num);
+                      }}
+                      sx={{
+                        py: 1,
+                        px: 0.5,
+                        textAlign: 'center',
+                        cursor: canTap ? 'pointer' : 'default',
+                        borderBottom: isActive
+                          ? '2.5px solid #FF7900'
+                          : isDone
+                            ? '2.5px solid #10B981'
+                            : '2.5px solid transparent',
+                        bgcolor: isActive
+                          ? isLight
+                            ? 'rgba(255, 121, 0, 0.06)'
+                            : 'rgba(255, 121, 0, 0.14)'
+                          : 'transparent',
+                      }}
                     >
-                      <Typography
-                        variant="caption"
-                        sx={{ fontWeight: 800, color: '#FF7900', letterSpacing: '0.05em' }}
-                      >
-                        PICKUP FROM (SENDER)
-                      </Typography>
-                      <Stack direction="row" spacing={0.75}>
-                        <Button
-                          size="small"
-                          variant="outlined"
-                          onClick={handleUseCurrentGpsForPickup}
-                          disabled={locatingPickup}
-                          startIcon={locatingPickup ? <CircularProgress size={12} /> : <GpsIcon sx={{ fontSize: 15 }} />}
-                          sx={{ py: 0.35, px: 1.1, fontSize: '0.73rem' }}
-                        >
-                          Use GPS
-                        </Button>
-                        <Button
-                          size="small"
-                          variant="outlined"
-                          onClick={() => setMapDialogTarget('pickup')}
-                          startIcon={<MapPinIcon sx={{ fontSize: 15 }} />}
-                          sx={{ py: 0.35, px: 1.1, fontSize: '0.73rem' }}
-                        >
-                          Pin on Map
-                        </Button>
-                      </Stack>
-                    </Stack>
-
-                    {savedAddresses.length > 0 && (
-                      <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mb: 1.25 }}>
-                        {savedAddresses.slice(0, 3).map((addr) => (
-                          <Chip
-                            key={addr.id}
-                            size="small"
-                            label={`${addr.label || 'Saved'}: ${addr.city} ${addr.pincode}`}
-                            onClick={() => applySavedAddress(addr, 'pickup')}
+                      <Stack direction="row" spacing={0.5} justifyContent="center" alignItems="center">
+                        {isDone ? (
+                          <CheckIcon sx={{ fontSize: 14, color: '#10B981' }} />
+                        ) : (
+                          <Box
                             sx={{
-                              fontSize: '0.72rem',
-                              fontWeight: 700,
-                              cursor: 'pointer',
-                              bgcolor: isLight ? '#F5F6F7' : '#1E293B',
+                              width: 16,
+                              height: 16,
+                              borderRadius: '50%',
+                              fontSize: '0.65rem',
+                              fontWeight: 800,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              bgcolor: isActive ? '#FF7900' : isLight ? '#E2E8F0' : '#334155',
+                              color: isActive ? '#FFFFFF' : 'text.secondary',
                             }}
-                          />
-                        ))}
-                      </Stack>
-                    )}
-
-                    <Grid container spacing={1.25}>
-                      <Grid item xs={12} sm={6}>
-                        <TextField
-                          fullWidth
-                          size="small"
-                          label="Sender Name"
-                          value={pickup.name}
-                          onChange={(e) => setPickup((p) => ({ ...p, name: e.target.value }))}
-                        />
-                      </Grid>
-                      <Grid item xs={12} sm={6}>
-                        <TextField
-                          fullWidth
-                          size="small"
-                          label="Sender Phone"
-                          value={pickup.phone}
-                          onChange={(e) =>
-                            setPickup((p) => ({ ...p, phone: e.target.value.replace(/\D/g, '').slice(0, 10) }))
-                          }
-                          InputProps={{
-                            startAdornment: <InputAdornment position="start">+91</InputAdornment>,
-                          }}
-                        />
-                      </Grid>
-                      <Grid item xs={12}>
-                        <TextField
-                          fullWidth
-                          size="small"
-                          label="Pickup Street / Flat / Building"
-                          value={pickup.line1}
-                          onChange={(e) => setPickup((p) => ({ ...p, line1: e.target.value }))}
-                        />
-                      </Grid>
-                      <Grid item xs={12} sm={4}>
-                        <TextField
-                          fullWidth
-                          size="small"
-                          label="Landmark (Optional)"
-                          value={pickup.line2 || ''}
-                          onChange={(e) => setPickup((p) => ({ ...p, line2: e.target.value }))}
-                        />
-                      </Grid>
-                      <Grid item xs={6} sm={4}>
-                        <TextField
-                          fullWidth
-                          size="small"
-                          label="City"
-                          value={pickup.city}
-                          onChange={(e) => setPickup((p) => ({ ...p, city: e.target.value }))}
-                        />
-                      </Grid>
-                      <Grid item xs={6} sm={4}>
-                        <TextField
-                          fullWidth
-                          size="small"
-                          label="Pincode"
-                          value={pickup.pincode}
-                          onChange={(e) =>
-                            setPickup((p) => ({ ...p, pincode: e.target.value.replace(/\D/g, '').slice(0, 6) }))
-                          }
-                        />
-                      </Grid>
-                    </Grid>
-                  </Box>
-
-                  {/* Drop Block */}
-                  <Box
-                    sx={{
-                      pl: 2,
-                      borderLeft: `2.5px solid ${isLight ? '#172B30' : '#10B981'}`,
-                      pt: 0.5,
-                    }}
-                  >
-                    <Stack
-                      direction="row"
-                      justifyContent="space-between"
-                      alignItems="center"
-                      flexWrap="wrap"
-                      gap={1}
-                      sx={{ mb: 1.25 }}
-                    >
-                      <Typography
-                        variant="caption"
-                        sx={{
-                          fontWeight: 800,
-                          color: isLight ? '#172B30' : '#10B981',
-                          letterSpacing: '0.05em',
-                        }}
-                      >
-                        DELIVER TO (RECEIVER · FIREBASE OTP VERIFIED)
-                      </Typography>
-                      <Button
-                        size="small"
-                        variant="outlined"
-                        onClick={() => setMapDialogTarget('drop')}
-                        startIcon={<MapPinIcon sx={{ fontSize: 15 }} />}
-                        sx={{ py: 0.35, px: 1.1, fontSize: '0.73rem' }}
-                      >
-                        Pin Drop on Map
-                      </Button>
-                    </Stack>
-
-                    <Grid container spacing={1.25}>
-                      <Grid item xs={12} sm={6}>
-                        <TextField
-                          fullWidth
-                          size="small"
-                          label="Receiver Name"
-                          value={drop.name}
-                          onChange={(e) => setDrop((d) => ({ ...d, name: e.target.value }))}
-                        />
-                      </Grid>
-                      <Grid item xs={12} sm={6}>
-                        <TextField
-                          fullWidth
-                          size="small"
-                          label="Receiver Phone (OTP sent here)"
-                          value={drop.phone}
-                          onChange={(e) =>
-                            setDrop((d) => ({ ...d, phone: e.target.value.replace(/\D/g, '').slice(0, 10) }))
-                          }
-                          InputProps={{
-                            startAdornment: <InputAdornment position="start">+91</InputAdornment>,
-                          }}
-                        />
-                      </Grid>
-                      <Grid item xs={12}>
-                        <TextField
-                          fullWidth
-                          size="small"
-                          label="Delivery Address (House / Shop / Street)"
-                          value={drop.line1}
-                          onChange={(e) => setDrop((d) => ({ ...d, line1: e.target.value }))}
-                        />
-                      </Grid>
-                      <Grid item xs={12} sm={4}>
-                        <TextField
-                          fullWidth
-                          size="small"
-                          label="Landmark (Optional)"
-                          value={drop.line2 || ''}
-                          onChange={(e) => setDrop((d) => ({ ...d, line2: e.target.value }))}
-                        />
-                      </Grid>
-                      <Grid item xs={6} sm={4}>
-                        <TextField
-                          fullWidth
-                          size="small"
-                          label="City"
-                          value={drop.city}
-                          onChange={(e) => setDrop((d) => ({ ...d, city: e.target.value }))}
-                        />
-                      </Grid>
-                      <Grid item xs={6} sm={4}>
-                        <TextField
-                          fullWidth
-                          size="small"
-                          label="Pincode"
-                          value={drop.pincode}
-                          onChange={(e) =>
-                            setDrop((d) => ({ ...d, pincode: e.target.value.replace(/\D/g, '').slice(0, 6) }))
-                          }
-                        />
-                      </Grid>
-                    </Grid>
-                  </Box>
-                </Paper>
-
-                {/* 2. VEHICLE SELECTOR */}
-                <Paper
-                  elevation={0}
-                  sx={{
-                    p: { xs: 2, md: 2.5 },
-                    border: `1px solid ${borderHairline}`,
-                    bgcolor: surfaceBg,
-                    borderRadius: '8px',
-                  }}
-                >
-                  <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
-                    <Typography variant="subtitle1" fontWeight={800}>
-                      2. Choose Carrier Vehicle
-                    </Typography>
-                    {isFetchingQuote && <CircularProgress size={16} />}
-                  </Stack>
-
-                  <Stack spacing={1.1}>
-                    {VEHICLE_META.map((v) => {
-                      const liveQuote = quoteData?.vehicles?.find((q) => q.vehicleKey === v.key);
-                      const isSelected = selectedVehicle === v.key;
-                      const IconComp = v.Icon;
-                      const farePaise = liveQuote?.totalFarePaise ?? fallbackBasePaise[v.key];
-                      const nearbyCount = liveQuote?.nearbyRidersCount;
-
-                      return (
-                        <Box
-                          key={v.key}
-                          onClick={() => setSelectedVehicle(v.key)}
-                          role="button"
-                          tabIndex={0}
+                          >
+                            {s.num}
+                          </Box>
+                        )}
+                        <Typography
+                          variant="caption"
                           sx={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            gap: 1.5,
-                            p: 1.5,
-                            borderRadius: '8px',
-                            cursor: 'pointer',
-                            border: isSelected
-                              ? '1.5px solid #FF7900'
-                              : `1px solid ${borderHairline}`,
-                            bgcolor: isSelected
-                              ? isLight
-                                ? 'rgba(255, 121, 0, 0.05)'
-                                : 'rgba(255, 121, 0, 0.12)'
-                              : 'transparent',
-                            transition: 'border-color 0.15s ease, background-color 0.15s ease',
-                            '&:hover': {
-                              borderColor: isSelected ? '#FF7900' : '#94A3B8',
-                            },
+                            fontWeight: isActive || isDone ? 800 : 600,
+                            fontSize: '0.73rem',
+                            color: isActive ? '#FF7900' : isDone ? 'text.primary' : 'text.secondary',
                           }}
                         >
-                          <Stack direction="row" spacing={1.5} alignItems="center" sx={{ minWidth: 0 }}>
-                            <Box
-                              sx={{
-                                width: 44,
-                                height: 44,
-                                borderRadius: '8px',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                bgcolor: isSelected
-                                  ? '#FF7900'
-                                  : isLight
-                                    ? '#F5F6F7'
-                                    : '#1E293B',
-                                color: isSelected
-                                  ? '#FFFFFF'
-                                  : isLight
-                                    ? '#172B30'
-                                    : '#E2E8F0',
-                                flexShrink: 0,
-                              }}
-                            >
-                              <IconComp sx={{ fontSize: 24 }} />
-                            </Box>
-                            <Box sx={{ minWidth: 0 }}>
-                              <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
-                                <Typography variant="subtitle2" fontWeight={800}>
-                                  {v.label}
-                                </Typography>
-                                <Chip
-                                  size="small"
-                                  label={v.capacity}
-                                  sx={{
-                                    height: 20,
-                                    fontSize: '0.67rem',
-                                    fontWeight: 700,
-                                    bgcolor: isLight ? '#F1F5F9' : '#1E293B',
-                                  }}
-                                />
-                              </Stack>
-                              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.2 }}>
-                                {liveQuote
-                                  ? `${liveQuote.dimensionsLabel} · ~${liveQuote.etaMinutes} min · ${
-                                      nearbyCount && nearbyCount > 0
-                                        ? `${nearbyCount} rider${nearbyCount > 1 ? 's' : ''} nearby`
-                                        : 'Dispatch queue'
-                                    }`
-                                  : `${v.baseHint} · ${v.capacity}`}
-                              </Typography>
-                            </Box>
-                          </Stack>
+                          {s.label}
+                        </Typography>
+                      </Stack>
+                    </Box>
+                  );
+                })}
+              </Paper>
 
-                          <Box sx={{ textAlign: 'right', flexShrink: 0 }}>
-                            <Typography
-                              variant="subtitle1"
-                              sx={{
-                                fontWeight: 900,
-                                fontVariantNumeric: 'tabular-nums',
-                                color: isSelected ? '#FF7900' : 'text.primary',
-                              }}
-                            >
-                              {formatRupees(farePaise)}
-                            </Typography>
-                            <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.68rem' }}>
-                              {liveQuote ? 'Exact fare' : 'Est. base'}
-                            </Typography>
-                          </Box>
-                        </Box>
-                      );
-                    })}
-                  </Stack>
-                </Paper>
+              {formError && (
+                <Alert severity="error" onClose={() => setFormError(null)} sx={{ borderRadius: '8px' }}>
+                  {formError}
+                </Alert>
+              )}
 
-                {/* 3. PARCEL & DELIVERY INSTRUCTIONS */}
-                <Paper
-                  elevation={0}
-                  sx={{
-                    p: { xs: 2, md: 2.5 },
-                    border: `1px solid ${borderHairline}`,
-                    bgcolor: surfaceBg,
-                    borderRadius: '8px',
-                  }}
-                >
-                  <Typography variant="subtitle1" fontWeight={800} sx={{ mb: 1.5 }}>
-                    3. Package &amp; Delivery Instructions
-                  </Typography>
+              {/* STEP 1: PICKUP LOCATION */}
+              {mobileStep === 1 && (
+                <Stack spacing={1.5}>
+                  <Paper
+                    elevation={0}
+                    sx={{
+                      p: 1.25,
+                      border: `1px solid ${borderHairline}`,
+                      bgcolor: surfaceBg,
+                      borderRadius: '8px',
+                    }}
+                  >
+                    <CarrierRouteMap pickup={pickup} drop={EMPTY_STOP} height={175} />
+                  </Paper>
+                  <Paper
+                    elevation={0}
+                    sx={{
+                      p: 1.75,
+                      border: `1px solid ${borderHairline}`,
+                      bgcolor: surfaceBg,
+                      borderRadius: '8px',
+                    }}
+                  >
+                    <Typography variant="subtitle1" fontWeight={800} sx={{ mb: 1.25 }}>
+                      Where should we pick up?
+                    </Typography>
+                    {renderPickupFields()}
+                  </Paper>
+                </Stack>
+              )}
 
-                  <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mb: 1.75 }}>
-                    {PACKAGE_CATEGORIES.map((c) => {
-                      const active = category === c.value;
-                      return (
-                        <Chip
-                          key={c.value}
-                          label={c.label}
-                          onClick={() => setCategory(c.value)}
-                          sx={{
-                            fontWeight: 700,
-                            fontSize: '0.78rem',
-                            bgcolor: active ? '#FF7900' : isLight ? '#F5F6F7' : '#1E293B',
-                            color: active ? '#FFFFFF' : 'text.primary',
-                            cursor: 'pointer',
-                            '&:hover': {
-                              bgcolor: active ? '#E85D04' : undefined,
-                            },
-                          }}
-                        />
-                      );
-                    })}
-                  </Stack>
+              {/* STEP 2: DROP LOCATION */}
+              {mobileStep === 2 && (
+                <Stack spacing={1.5}>
+                  <Paper
+                    elevation={0}
+                    onClick={() => goToMobileStep(1)}
+                    sx={{
+                      px: 1.5,
+                      py: 1.1,
+                      border: `1px solid ${borderHairline}`,
+                      bgcolor: surfaceBg,
+                      borderRadius: '8px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 1,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
+                      <DotIcon sx={{ fontSize: 12, color: '#FF7900', flexShrink: 0 }} />
+                      <Box sx={{ minWidth: 0 }}>
+                        <Typography variant="caption" color="text.secondary" fontWeight={700} display="block">
+                          PICKUP
+                        </Typography>
+                        <Typography variant="body2" fontWeight={700} noWrap>
+                          {pickup.line1}, {pickup.city} {pickup.pincode}
+                        </Typography>
+                      </Box>
+                    </Stack>
+                    <Chip
+                      size="small"
+                      icon={<EditIcon sx={{ fontSize: 13 }} />}
+                      label="Edit"
+                      sx={{ fontWeight: 700, fontSize: '0.72rem', flexShrink: 0 }}
+                    />
+                  </Paper>
 
-                  <Grid container spacing={1.5}>
-                    <Grid item xs={12} sm={7}>
-                      <TextField
-                        fullWidth
-                        size="small"
-                        label="What are you sending?"
-                        placeholder="e.g. Birthday gift box, sealed laptop, cake carton..."
-                        value={description}
-                        onChange={(e) => setDescription(e.target.value)}
-                      />
-                    </Grid>
-                    <Grid item xs={12} sm={5}>
-                      <TextField
-                        select
-                        fullWidth
-                        size="small"
-                        label="Approx. Weight"
-                        value={weightLabel}
-                        onChange={(e) => setWeightLabel(e.target.value)}
-                      >
-                        {WEIGHT_OPTIONS.map((w) => (
-                          <MenuItem key={w} value={w}>
-                            {w}
-                          </MenuItem>
-                        ))}
-                      </TextField>
-                    </Grid>
-                    <Grid item xs={12}>
-                      <TextField
-                        fullWidth
-                        size="small"
-                        multiline
-                        rows={2}
-                        label="Delivery Instructions for Rider (Optional)"
-                        placeholder="e.g. Call receiver at main gate, keep upright, fragile gift..."
-                        value={deliveryInstructions}
-                        onChange={(e) => setDeliveryInstructions(e.target.value)}
-                      />
-                    </Grid>
-                    <Grid item xs={12}>
-                      <FormControlLabel
-                        control={
-                          <Switch
-                            checked={isFragile}
-                            onChange={(e) => setIsFragile(e.target.checked)}
-                            color="warning"
-                          />
-                        }
-                        label={
-                          <Stack direction="row" spacing={0.75} alignItems="center">
-                            <FragileIcon sx={{ fontSize: 18, color: '#F59E0B' }} />
-                            <Typography variant="body2" fontWeight={700}>
-                              Fragile parcel — handle with extra care
-                            </Typography>
-                          </Stack>
-                        }
-                      />
-                    </Grid>
-                  </Grid>
-                </Paper>
-              </Stack>
-            </Grid>
+                  <Paper
+                    elevation={0}
+                    sx={{
+                      p: 1.25,
+                      border: `1px solid ${borderHairline}`,
+                      bgcolor: surfaceBg,
+                      borderRadius: '8px',
+                    }}
+                  >
+                    <CarrierRouteMap pickup={pickup} drop={drop} height={165} />
+                  </Paper>
 
-            {/* RIGHT STICKY DISPATCH DOCK (Desktop Map + Payment + Summary) */}
-            <Grid item xs={12} md={5}>
-              <Stack spacing={2} sx={{ position: { md: 'sticky' }, top: { md: 88 } }}>
-                {!isMobile && (
+                  <Paper
+                    elevation={0}
+                    sx={{
+                      p: 1.75,
+                      border: `1px solid ${borderHairline}`,
+                      bgcolor: surfaceBg,
+                      borderRadius: '8px',
+                    }}
+                  >
+                    <Typography variant="subtitle1" fontWeight={800} sx={{ mb: 1.25 }}>
+                      Where is it going?
+                    </Typography>
+                    {renderDropFields()}
+                  </Paper>
+                </Stack>
+              )}
+
+              {/* STEP 3: PARCEL DETAILS */}
+              {mobileStep === 3 && (
+                <Stack spacing={1.5}>
                   <Paper
                     elevation={0}
                     sx={{
@@ -1172,156 +1552,284 @@ export default function CarrierPage() {
                       borderRadius: '8px',
                     }}
                   >
-                    <CarrierRouteMap pickup={pickup} drop={drop} height={260} />
+                    <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
+                      <Typography variant="caption" fontWeight={800} color="text.secondary">
+                        SELECTED ROUTE
+                      </Typography>
+                      <Button size="small" onClick={() => goToMobileStep(2)} sx={{ py: 0, fontSize: '0.74rem' }}>
+                        Change Stops
+                      </Button>
+                    </Stack>
+                    <Stack spacing={0.75}>
+                      <Stack direction="row" spacing={1} alignItems="center">
+                        <DotIcon sx={{ fontSize: 11, color: '#FF7900', flexShrink: 0 }} />
+                        <Typography variant="body2" fontWeight={700} noWrap>
+                          {pickup.line1}, {pickup.city}
+                        </Typography>
+                      </Stack>
+                      <Stack direction="row" spacing={1} alignItems="center">
+                        <DotIcon sx={{ fontSize: 11, color: isLight ? '#172B30' : '#10B981', flexShrink: 0 }} />
+                        <Typography variant="body2" fontWeight={700} noWrap>
+                          {drop.name} · {drop.line1}, {drop.city}
+                        </Typography>
+                      </Stack>
+                    </Stack>
                   </Paper>
-                )}
 
-                <Paper
-                  elevation={0}
-                  sx={{
-                    p: { xs: 2, md: 2.5 },
-                    border: `1px solid ${borderHairline}`,
-                    bgcolor: surfaceBg,
-                    borderRadius: '8px',
-                  }}
-                >
-                  <Typography variant="subtitle1" fontWeight={800} sx={{ mb: 1.5 }}>
-                    Payment &amp; Dispatch Summary
-                  </Typography>
-
-                  {/* Payment Options: Online (Razorpay) + Wallet ONLY */}
-                  <Box
+                  <Paper
+                    elevation={0}
                     sx={{
-                      p: 1.5,
-                      mb: 1.75,
-                      borderRadius: '8px',
+                      p: 1.75,
                       border: `1px solid ${borderHairline}`,
-                      bgcolor: subtleBg,
+                      bgcolor: surfaceBg,
+                      borderRadius: '8px',
                     }}
                   >
-                    <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
-                      <RazorpayIcon sx={{ fontSize: 18, color: '#FF7900' }} />
-                      <Typography variant="body2" fontWeight={800}>
-                        Online Payment (Razorpay) + Wallet
-                      </Typography>
+                    <Typography variant="subtitle1" fontWeight={800} sx={{ mb: 1.5 }}>
+                      Tell us about your parcel
+                    </Typography>
+                    {renderPackageFields()}
+                  </Paper>
+                </Stack>
+              )}
+
+              {/* STEP 4: ROUTE MAP + VEHICLE OPTIONS + EXACT FARES + PAY */}
+              {mobileStep === 4 && (
+                <Stack spacing={1.5}>
+                  <Paper
+                    elevation={0}
+                    sx={{
+                      p: 1.25,
+                      border: `1px solid ${borderHairline}`,
+                      bgcolor: surfaceBg,
+                      borderRadius: '8px',
+                    }}
+                  >
+                    <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
+                      <Stack direction="row" spacing={0.75} alignItems="center">
+                        <RouteIcon sx={{ fontSize: 18, color: '#FF7900' }} />
+                        <Typography variant="subtitle2" fontWeight={800}>
+                          Route Map
+                          {quoteData ? ` · ${quoteData.distanceKm} km` : ''}
+                        </Typography>
+                      </Stack>
+                      {selectedQuoteOption && (
+                        <Chip
+                          size="small"
+                          label={`~${selectedQuoteOption.etaMinutes} min`}
+                          sx={{
+                            height: 22,
+                            fontSize: '0.7rem',
+                            fontWeight: 800,
+                            bgcolor: 'rgba(16, 185, 129, 0.12)',
+                            color: '#10B981',
+                          }}
+                        />
+                      )}
                     </Stack>
-                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
-                      Pay securely via UPI, Cards, NetBanking (Razorpay) or E-Shopy Wallet. Cash on delivery is disabled for Carrier bookings.
+                    <CarrierRouteMap pickup={pickup} drop={drop} height={210} />
+                  </Paper>
+
+                  <Paper
+                    elevation={0}
+                    sx={{
+                      p: 1.35,
+                      border: `1px solid ${borderHairline}`,
+                      bgcolor: surfaceBg,
+                      borderRadius: '8px',
+                    }}
+                  >
+                    <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 0.75 }}>
+                      <Typography variant="caption" fontWeight={800} color="text.secondary">
+                        TRIP SUMMARY
+                      </Typography>
+                      <Stack direction="row" spacing={0.75}>
+                        <Button size="small" onClick={() => goToMobileStep(1)} sx={{ py: 0, minWidth: 0, fontSize: '0.72rem' }}>
+                          Edit Route
+                        </Button>
+                        <Button size="small" onClick={() => goToMobileStep(3)} sx={{ py: 0, minWidth: 0, fontSize: '0.72rem' }}>
+                          Edit Parcel
+                        </Button>
+                      </Stack>
+                    </Stack>
+                    <Typography variant="caption" display="block" fontWeight={700} noWrap>
+                      {pickup.city || pickup.line1} → {drop.city || drop.line1}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" display="block" noWrap>
+                      {description} · {weightLabel}
+                      {isFragile ? ' · Fragile' : ''}
+                    </Typography>
+                  </Paper>
+
+                  <Paper
+                    elevation={0}
+                    sx={{
+                      p: 1.75,
+                      border: `1px solid ${borderHairline}`,
+                      bgcolor: surfaceBg,
+                      borderRadius: '8px',
+                    }}
+                  >
+                    <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
+                      <Typography variant="subtitle1" fontWeight={800}>
+                        Choose Vehicle &amp; Fare
+                      </Typography>
+                      {isFetchingQuote && <CircularProgress size={16} />}
+                    </Stack>
+                    {renderVehicleList()}
+                  </Paper>
+
+                  <Paper
+                    elevation={0}
+                    sx={{
+                      p: 1.75,
+                      border: `1px solid ${borderHairline}`,
+                      bgcolor: surfaceBg,
+                      borderRadius: '8px',
+                    }}
+                  >
+                    <Typography variant="subtitle1" fontWeight={800} sx={{ mb: 1.5 }}>
+                      Payment &amp; Dispatch Summary
+                    </Typography>
+                    {renderPaymentDetails()}
+                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', textAlign: 'center' }}>
+                      Closest verified {selectedVehicleLabel} rider is auto-assigned immediately after payment.
+                    </Typography>
+                  </Paper>
+                </Stack>
+              )}
+            </Stack>
+          ) : (
+            /* DESKTOP WORKBENCH */
+            <Grid container spacing={2.5} alignItems="flex-start">
+              {/* LEFT WORKBENCH: Route Stops + Vehicle Selection + Parcel Manifest */}
+              <Grid item xs={12} md={7}>
+                <Stack spacing={2.25}>
+                  {formError && (
+                    <Alert severity="error" onClose={() => setFormError(null)} sx={{ borderRadius: '8px' }}>
+                      {formError}
+                    </Alert>
+                  )}
+
+                  {/* 1. PICKUP & DROP STOPS */}
+                  <Paper
+                    elevation={0}
+                    sx={{
+                      p: { xs: 2, md: 2.5 },
+                      border: `1px solid ${borderHairline}`,
+                      bgcolor: surfaceBg,
+                      borderRadius: '8px',
+                    }}
+                  >
+                    <Typography variant="subtitle1" fontWeight={800} sx={{ mb: 2 }}>
+                      1. Pickup &amp; Delivery Route
+                    </Typography>
+                    {renderPickupFields()}
+                    {renderDropFields()}
+                  </Paper>
+
+                  {/* 2. VEHICLE SELECTOR */}
+                  <Paper
+                    elevation={0}
+                    sx={{
+                      p: { xs: 2, md: 2.5 },
+                      border: `1px solid ${borderHairline}`,
+                      bgcolor: surfaceBg,
+                      borderRadius: '8px',
+                    }}
+                  >
+                    <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
+                      <Box>
+                        <Typography variant="subtitle1" fontWeight={800}>
+                          2. Choose Carrier Vehicle
+                        </Typography>
+                        {!hasLiveQuote && (
+                          <Typography variant="caption" color="text.secondary">
+                            Select both pickup &amp; drop locations above to reveal exact vehicle fares.
+                          </Typography>
+                        )}
+                      </Box>
+                      {isFetchingQuote && <CircularProgress size={16} />}
+                    </Stack>
+                    {renderVehicleList()}
+                  </Paper>
+
+                  {/* 3. PARCEL & DELIVERY INSTRUCTIONS */}
+                  <Paper
+                    elevation={0}
+                    sx={{
+                      p: { xs: 2, md: 2.5 },
+                      border: `1px solid ${borderHairline}`,
+                      bgcolor: surfaceBg,
+                      borderRadius: '8px',
+                    }}
+                  >
+                    <Typography variant="subtitle1" fontWeight={800} sx={{ mb: 1.5 }}>
+                      3. Package &amp; Delivery Instructions
+                    </Typography>
+                    {renderPackageFields()}
+                  </Paper>
+                </Stack>
+              </Grid>
+
+              {/* RIGHT STICKY DISPATCH DOCK (Desktop Map + Payment + Summary) */}
+              <Grid item xs={12} md={5}>
+                <Stack spacing={2} sx={{ position: { md: 'sticky' }, top: { md: 88 } }}>
+                  <Paper
+                    elevation={0}
+                    sx={{
+                      p: 1.5,
+                      border: `1px solid ${borderHairline}`,
+                      bgcolor: surfaceBg,
+                      borderRadius: '8px',
+                    }}
+                  >
+                    <CarrierRouteMap pickup={pickup} drop={drop} height={300} />
+                  </Paper>
+
+                  <Paper
+                    elevation={0}
+                    sx={{
+                      p: { xs: 2, md: 2.5 },
+                      border: `1px solid ${borderHairline}`,
+                      bgcolor: surfaceBg,
+                      borderRadius: '8px',
+                    }}
+                  >
+                    <Typography variant="subtitle1" fontWeight={800} sx={{ mb: 1.5 }}>
+                      Payment &amp; Dispatch Summary
                     </Typography>
 
-                    {isAuthenticated && (
-                      <Box
-                        sx={{
-                          pt: 1,
-                          borderTop: `1px dashed ${borderHairline}`,
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                        }}
-                      >
-                        <Stack direction="row" spacing={1} alignItems="center">
-                          <WalletIcon sx={{ fontSize: 18, color: '#10B981' }} />
-                          <Box>
-                            <Typography variant="caption" fontWeight={800} display="block">
-                              Use E-Shopy Wallet
-                            </Typography>
-                            <Typography variant="caption" color="text.secondary">
-                              Available: {formatRupees(availableWalletPaise)}
-                            </Typography>
-                          </Box>
-                        </Stack>
-                        <Switch
-                          size="small"
-                          checked={useWallet}
-                          disabled={availableWalletPaise <= 0}
-                          onChange={(e) => setUseWallet(e.target.checked)}
-                        />
-                      </Box>
-                    )}
-                  </Box>
+                    {renderPaymentDetails()}
 
-                  {/* Fare Breakdown */}
-                  <Stack spacing={0.85} sx={{ mb: 2 }}>
-                    <Stack direction="row" justifyContent="space-between">
-                      <Typography variant="body2" color="text.secondary">
-                        Vehicle ({VEHICLE_META.find((v) => v.key === selectedVehicle)?.label})
-                      </Typography>
-                      <Typography variant="body2" fontWeight={700} sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                        {selectedQuoteOption
-                          ? formatRupees(selectedQuoteOption.baseFarePaise)
-                          : formatRupees(fallbackBasePaise[selectedVehicle])}
-                      </Typography>
-                    </Stack>
-                    {selectedQuoteOption && selectedQuoteOption.distanceFarePaise > 0 && (
-                      <Stack direction="row" justifyContent="space-between">
-                        <Typography variant="body2" color="text.secondary">
-                          Distance Charge ({selectedQuoteOption.distanceKm} km)
-                        </Typography>
-                        <Typography variant="body2" fontWeight={700} sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                          {formatRupees(selectedQuoteOption.distanceFarePaise)}
-                        </Typography>
-                      </Stack>
-                    )}
-                    {selectedQuoteOption && (
-                      <Stack direction="row" justifyContent="space-between">
-                        <Typography variant="body2" color="text.secondary">
-                          GST (5%)
-                        </Typography>
-                        <Typography variant="body2" fontWeight={700} sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                          {formatRupees(selectedQuoteOption.gstPaise)}
-                        </Typography>
-                      </Stack>
-                    )}
-                    {walletAppliedPaise > 0 && (
-                      <Stack direction="row" justifyContent="space-between">
-                        <Typography variant="body2" sx={{ color: '#10B981', fontWeight: 700 }}>
-                          Wallet Applied
-                        </Typography>
-                        <Typography
-                          variant="body2"
-                          sx={{ color: '#10B981', fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}
-                        >
-                          -{formatRupees(walletAppliedPaise)}
-                        </Typography>
-                      </Stack>
-                    )}
-                    <Divider sx={{ my: 0.5 }} />
-                    <Stack direction="row" justifyContent="space-between" alignItems="center">
-                      <Typography variant="subtitle1" fontWeight={800}>
-                        Total Payable
-                      </Typography>
-                      <Typography
-                        variant="h6"
-                        sx={{ fontWeight: 900, color: '#FF7900', fontVariantNumeric: 'tabular-nums' }}
-                      >
-                        {formatRupees(razorpayPayablePaise > 0 ? razorpayPayablePaise : estimatedTotalPaise)}
-                      </Typography>
-                    </Stack>
-                  </Stack>
+                    <Button
+                      fullWidth
+                      variant="contained"
+                      size="large"
+                      disabled={isSubmitting || !hasLiveQuote}
+                      onClick={() => void handleBookCarrier()}
+                      endIcon={isSubmitting ? <CircularProgress size={18} color="inherit" /> : <ArrowIcon />}
+                      sx={{ py: 1.4, fontWeight: 800, fontSize: '0.95rem' }}
+                    >
+                      {isSubmitting
+                        ? 'Creating Dispatch...'
+                        : !hasLiveQuote
+                          ? isFetchingQuote
+                            ? 'Calculating Fare...'
+                            : 'Select Pickup & Drop to View Fare'
+                          : razorpayPayablePaise === 0
+                            ? 'Pay via Wallet & Dispatch Rider'
+                            : `Pay ${formatRupees(razorpayPayablePaise)} & Dispatch Rider`}
+                    </Button>
 
-                  <Button
-                    fullWidth
-                    variant="contained"
-                    size="large"
-                    disabled={isSubmitting}
-                    onClick={() => void handleBookCarrier()}
-                    endIcon={isSubmitting ? <CircularProgress size={18} color="inherit" /> : <ArrowIcon />}
-                    sx={{ py: 1.4, fontWeight: 800, fontSize: '0.95rem' }}
-                  >
-                    {isSubmitting
-                      ? 'Creating Dispatch...'
-                      : razorpayPayablePaise === 0
-                        ? `Pay via Wallet & Dispatch Rider`
-                        : `Pay ${formatRupees(razorpayPayablePaise)} & Dispatch Rider`}
-                  </Button>
-
-                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.25, textAlign: 'center' }}>
-                    Closest verified {VEHICLE_META.find((v) => v.key === selectedVehicle)?.label} rider is auto-assigned immediately after payment.
-                  </Typography>
-                </Paper>
-              </Stack>
+                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.25, textAlign: 'center' }}>
+                      Closest verified {selectedVehicleLabel} rider is auto-assigned immediately after payment.
+                    </Typography>
+                  </Paper>
+                </Stack>
+              </Grid>
             </Grid>
-          </Grid>
+          )
         ) : (
           /* TAB 1: MY CARRIER SHIPMENTS */
           <Box>
@@ -1448,7 +1956,7 @@ export default function CarrierPage() {
         )}
       </Container>
 
-      {/* Mobile Sticky Dispatch Bar */}
+      {/* Mobile Sticky Step Action Bar (Step 1-3: No Prices, Step 4: Exact Fare & Book) */}
       {isMobile && tab === 0 && (
         <Paper
           elevation={8}
@@ -1459,36 +1967,122 @@ export default function CarrierPage() {
             right: 0,
             zIndex: 1100,
             px: 2,
-            py: 1.25,
+            py: 1.15,
             borderTop: `1px solid ${borderHairline}`,
             bgcolor: surfaceBg,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: 1.5,
+            gap: 1.25,
           }}
         >
-          <Box sx={{ minWidth: 0 }}>
-            <Typography variant="caption" color="text.secondary" noWrap display="block">
-              {VEHICLE_META.find((v) => v.key === selectedVehicle)?.label}
-              {selectedQuoteOption ? ` · ${selectedQuoteOption.distanceKm} km` : ''}
-            </Typography>
-            <Typography
-              variant="subtitle1"
-              sx={{ fontWeight: 900, color: '#FF7900', lineHeight: 1.15, fontVariantNumeric: 'tabular-nums' }}
+          {mobileStep > 1 && (
+            <IconButton
+              size="small"
+              aria-label="Previous step"
+              onClick={() => goToMobileStep((mobileStep - 1) as 1 | 2 | 3 | 4)}
+              sx={{
+                border: `1px solid ${borderHairline}`,
+                borderRadius: '8px',
+                width: 40,
+                height: 40,
+                flexShrink: 0,
+              }}
             >
-              {formatRupees(razorpayPayablePaise > 0 ? razorpayPayablePaise : estimatedTotalPaise)}
-            </Typography>
+              <BackIcon fontSize="small" />
+            </IconButton>
+          )}
+
+          <Box sx={{ minWidth: 0, flex: 1 }}>
+            {mobileStep < 4 ? (
+              <>
+                <Typography variant="caption" color="text.secondary" fontWeight={700} noWrap display="block">
+                  Step {mobileStep} of 4
+                </Typography>
+                <Typography variant="body2" fontWeight={700} noWrap>
+                  {mobileStep === 1
+                    ? pickup.line1
+                      ? `${pickup.line1}${pickup.city ? `, ${pickup.city}` : ''}`
+                      : 'Enter or pin pickup stop'
+                    : mobileStep === 2
+                      ? drop.line1
+                        ? `${drop.line1}${drop.city ? `, ${drop.city}` : ''}`
+                        : 'Enter or pin drop stop'
+                      : description.trim() || 'Describe parcel to view fares'}
+                </Typography>
+              </>
+            ) : hasLiveQuote ? (
+              <>
+                <Typography variant="caption" color="text.secondary" noWrap display="block">
+                  {selectedVehicleLabel}
+                  {selectedQuoteOption ? ` · ${selectedQuoteOption.distanceKm} km` : ''}
+                </Typography>
+                <Typography
+                  variant="subtitle1"
+                  sx={{ fontWeight: 900, color: '#FF7900', lineHeight: 1.15, fontVariantNumeric: 'tabular-nums' }}
+                >
+                  {formatRupees(razorpayPayablePaise > 0 ? razorpayPayablePaise : estimatedTotalPaise)}
+                </Typography>
+              </>
+            ) : (
+              <>
+                <Typography variant="caption" color="text.secondary" fontWeight={700} noWrap display="block">
+                  {selectedVehicleLabel}
+                </Typography>
+                <Typography variant="body2" fontWeight={700} noWrap>
+                  {isFetchingQuote ? 'Calculating route fare...' : 'Quote unavailable'}
+                </Typography>
+              </>
+            )}
           </Box>
-          <Button
-            variant="contained"
-            disabled={isSubmitting}
-            onClick={() => void handleBookCarrier()}
-            endIcon={isSubmitting ? <CircularProgress size={16} color="inherit" /> : <ArrowIcon />}
-            sx={{ px: 2.5, py: 1, fontWeight: 800, whiteSpace: 'nowrap' }}
-          >
-            {isSubmitting ? 'Dispatching...' : 'Book Carrier'}
-          </Button>
+
+          {mobileStep === 1 && (
+            <Button
+              variant="contained"
+              onClick={handleMobileNextFromPickup}
+              endIcon={<ArrowIcon />}
+              sx={{ px: 2.25, py: 1, fontWeight: 800, whiteSpace: 'nowrap' }}
+            >
+              Next: Drop
+            </Button>
+          )}
+          {mobileStep === 2 && (
+            <Button
+              variant="contained"
+              onClick={handleMobileNextFromDrop}
+              endIcon={<ArrowIcon />}
+              sx={{ px: 2.25, py: 1, fontWeight: 800, whiteSpace: 'nowrap' }}
+            >
+              Next: Parcel
+            </Button>
+          )}
+          {mobileStep === 3 && (
+            <Button
+              variant="contained"
+              onClick={handleMobileNextFromPackage}
+              endIcon={<ArrowIcon />}
+              sx={{ px: 2.25, py: 1, fontWeight: 800, whiteSpace: 'nowrap' }}
+            >
+              See Fares
+            </Button>
+          )}
+          {mobileStep === 4 && (
+            <Button
+              variant="contained"
+              disabled={isSubmitting || !hasLiveQuote}
+              onClick={() => void handleBookCarrier()}
+              endIcon={isSubmitting ? <CircularProgress size={16} color="inherit" /> : <ArrowIcon />}
+              sx={{ px: 2.25, py: 1, fontWeight: 800, whiteSpace: 'nowrap' }}
+            >
+              {isSubmitting
+                ? 'Dispatching...'
+                : !hasLiveQuote
+                  ? 'Fetching...'
+                  : razorpayPayablePaise === 0
+                    ? 'Pay Wallet & Book'
+                    : `Pay ${formatRupees(razorpayPayablePaise)} & Book`}
+            </Button>
+          )}
         </Paper>
       )}
 

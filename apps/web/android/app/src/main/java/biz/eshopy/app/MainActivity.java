@@ -8,6 +8,8 @@ import android.os.Bundle;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
+import android.webkit.GeolocationPermissions;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -70,6 +72,7 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO);
         registerPlugin(AppUpdatePlugin.class);
+        registerPlugin(StorefrontPermissionsPlugin.class);
         super.onCreate(savedInstanceState);
 
         Window window = getWindow();
@@ -122,6 +125,16 @@ public class MainActivity extends BridgeActivity {
                         }
                     }
                     return super.shouldOverrideUrlLoading(view, request);
+                }
+            });
+            settings.setGeolocationEnabled(true);
+            webView.setWebChromeClient(new WebChromeClient() {
+                @Override
+                public void onGeolocationPermissionsShowPrompt(
+                    String origin,
+                    GeolocationPermissions.Callback callback
+                ) {
+                    callback.invoke(origin, true, false);
                 }
             });
         }

@@ -8,7 +8,8 @@ import {
   ShoppingCart as CartIcon,
   Favorite as FavoriteFilledIcon,
   FavoriteBorder as FavoriteBorderIcon,
-  Check as CheckIcon,
+  Add as AddIcon,
+  Remove as RemoveIcon,
   RemoveShoppingCart as OutOfStockIcon,
 } from '@mui/icons-material';
 import { useCartStore } from '../store/cart.store';
@@ -22,8 +23,11 @@ interface ProductCardProps {
 
 export default function ProductCard({ product }: ProductCardProps) {
   const addItem = useCartStore((s) => s.addItem);
+  const updateQuantity = useCartStore((s) => s.updateQuantity);
+  const cartQty = useCartStore(
+    (s) => s.items.find((i) => i.productId === product.id && (i.variantId ?? null) === null)?.quantity ?? 0,
+  );
   const [isWishlisted, setIsWishlisted] = useState(false);
-  const [addedAnim, setAddedAnim] = useState(false);
 
   const applicablePrice = product.pricing?.applicablePrice ?? product.pricing?.sellingPrice ?? 0;
   const mrp = product.pricing?.mrp ?? applicablePrice;
@@ -52,8 +56,6 @@ export default function ProductCard({ product }: ProductCardProps) {
       unitApplicablePrice: applicablePrice,
       unitMrp: mrp,
     });
-    setAddedAnim(true);
-    setTimeout(() => setAddedAnim(false), 1200);
   };
 
   const handleToggleWishlist = async (e: MouseEvent) => {
@@ -393,33 +395,108 @@ export default function ProductCard({ product }: ProductCardProps) {
           )}
         </Box>
 
-        {/* Fast Add to Cart Button */}
-        <Button
-          variant="contained"
-          fullWidth
-          size="small"
-          disabled={isOutOfStock}
-          onClick={handleAddToCart}
-          startIcon={isOutOfStock ? <OutOfStockIcon sx={{ fontSize: '0.9rem' }} /> : (addedAnim ? <CheckIcon sx={{ fontSize: '0.9rem' }} /> : <CartIcon sx={{ fontSize: '0.9rem' }} />)}
-          sx={{
-            mt: { xs: 1, sm: 1.5 },
-            py: { xs: 0.6, sm: 0.85 },
-            borderRadius: '6px',
-            fontWeight: 700,
-            fontSize: { xs: '0.72rem', sm: '0.82rem' },
-            bgcolor: isOutOfStock ? '#f1f5f9 !important' : (addedAnim ? '#16a34a' : '#FF7900'),
-            color: isOutOfStock ? '#94a3b8 !important' : 'white',
-            border: isOutOfStock ? '1px solid #e2e8f0' : 'none',
-            boxShadow: 'none',
-            cursor: isOutOfStock ? 'not-allowed' : 'pointer',
-            '&:hover': {
-              bgcolor: isOutOfStock ? '#f1f5f9 !important' : (addedAnim ? '#15803d' : '#E85D04'),
-              boxShadow: isOutOfStock ? 'none' : '0 4px 12px rgba(255, 121, 0, 0.25)',
-            },
-          }}
-        >
-          {isOutOfStock ? 'Out of Stock' : (addedAnim ? 'Added to Bag' : 'Add to Cart')}
-        </Button>
+        {/* Fast Add to Cart / Quantity Stepper */}
+        {cartQty > 0 && !isOutOfStock ? (
+          <Box
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            sx={{
+              mt: { xs: 1, sm: 1.5 },
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              borderRadius: '6px',
+              bgcolor: '#FF7900',
+              color: '#FFFFFF',
+              overflow: 'hidden',
+              minHeight: { xs: 31, sm: 37 },
+            }}
+          >
+            <IconButton
+              size="small"
+              aria-label="Decrease quantity"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                updateQuantity(product.id, null, cartQty - 1);
+              }}
+              sx={{
+                color: '#FFFFFF',
+                borderRadius: 0,
+                px: { xs: 1.1, sm: 1.5 },
+                py: { xs: 0.55, sm: 0.8 },
+                '&:hover': { bgcolor: '#E85D04' },
+              }}
+            >
+              <RemoveIcon sx={{ fontSize: { xs: 16, sm: 18 } }} />
+            </IconButton>
+
+            <Typography
+              sx={{
+                fontWeight: 900,
+                fontSize: { xs: '0.78rem', sm: '0.88rem' },
+                fontVariantNumeric: 'tabular-nums',
+                color: '#FFFFFF',
+                px: 1,
+                userSelect: 'none',
+              }}
+            >
+              {cartQty}
+            </Typography>
+
+            <IconButton
+              size="small"
+              aria-label="Increase quantity"
+              disabled={cartQty >= (product.stock ?? 99)}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (cartQty < (product.stock ?? 99)) {
+                  updateQuantity(product.id, null, cartQty + 1);
+                }
+              }}
+              sx={{
+                color: '#FFFFFF',
+                borderRadius: 0,
+                px: { xs: 1.1, sm: 1.5 },
+                py: { xs: 0.55, sm: 0.8 },
+                '&:hover': { bgcolor: '#E85D04' },
+                '&.Mui-disabled': { color: 'rgba(255,255,255,0.45)' },
+              }}
+            >
+              <AddIcon sx={{ fontSize: { xs: 16, sm: 18 } }} />
+            </IconButton>
+          </Box>
+        ) : (
+          <Button
+            variant="contained"
+            fullWidth
+            size="small"
+            disabled={isOutOfStock}
+            onClick={handleAddToCart}
+            startIcon={isOutOfStock ? <OutOfStockIcon sx={{ fontSize: '0.9rem' }} /> : <CartIcon sx={{ fontSize: '0.9rem' }} />}
+            sx={{
+              mt: { xs: 1, sm: 1.5 },
+              py: { xs: 0.6, sm: 0.85 },
+              borderRadius: '6px',
+              fontWeight: 700,
+              fontSize: { xs: '0.72rem', sm: '0.82rem' },
+              bgcolor: isOutOfStock ? '#f1f5f9 !important' : '#FF7900',
+              color: isOutOfStock ? '#94a3b8 !important' : 'white',
+              border: isOutOfStock ? '1px solid #e2e8f0' : 'none',
+              boxShadow: 'none',
+              cursor: isOutOfStock ? 'not-allowed' : 'pointer',
+              '&:hover': {
+                bgcolor: isOutOfStock ? '#f1f5f9 !important' : '#E85D04',
+                boxShadow: isOutOfStock ? 'none' : '0 4px 12px rgba(255, 121, 0, 0.25)',
+              },
+            }}
+          >
+            {isOutOfStock ? 'Out of Stock' : 'Add to Cart'}
+          </Button>
+        )}
       </CardContent>
     </Card>
   );

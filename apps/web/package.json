@@ -21,6 +21,7 @@
     "@capacitor/app": "^8.1.2",
     "@capacitor/browser": "^8.0.5",
     "@capacitor/core": "^8.6.3",
+    "@capacitor/geolocation": "^8.2.5",
     "@cashfreepayments/cashfree-js": "^1.0.7",
     "@emotion/react": "^11.13.3",
     "@emotion/styled": "^11.13.0",
