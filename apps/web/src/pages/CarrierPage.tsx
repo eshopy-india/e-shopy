@@ -877,7 +877,7 @@ export default function CarrierPage() {
               startIcon={locatingPickup ? <CircularProgress size={12} /> : <GpsIcon sx={{ fontSize: 15 }} />}
               sx={{ borderRadius: '8px', py: 0.45, px: 1.2, fontSize: '0.74rem', fontWeight: 700 }}
             >
-              Use GPS
+              Current Location
             </Button>
             <Button
               size="small"
@@ -1792,7 +1792,7 @@ export default function CarrierPage() {
                       overflow: 'hidden',
                     }}
                   >
-                    <CarrierRouteMap pickup={pickup} drop={EMPTY_STOP} height={185} />
+                    <CarrierRouteMap pickup={pickup} drop={EMPTY_STOP} height={265} />
                     <Stack
                       direction="row"
                       spacing={1}
@@ -1822,7 +1822,7 @@ export default function CarrierPage() {
                           '&:hover': { bgcolor: isLight ? '#F8FAFC' : '#1E293B' },
                         }}
                       >
-                        Use GPS
+                        Current Location
                       </Button>
                       <Button
                         size="small"
@@ -1909,7 +1909,7 @@ export default function CarrierPage() {
                       overflow: 'hidden',
                     }}
                   >
-                    <CarrierRouteMap pickup={pickup} drop={drop} height={175} />
+                    <CarrierRouteMap pickup={pickup} drop={drop} height={265} />
                     <Box sx={{ position: 'absolute', bottom: 18, left: 18, zIndex: 5 }}>
                       <Button
                         size="small"
@@ -2035,7 +2035,7 @@ export default function CarrierPage() {
                         />
                       )}
                     </Stack>
-                    <CarrierRouteMap pickup={pickup} drop={drop} height={210} />
+                    <CarrierRouteMap pickup={pickup} drop={drop} height={290} />
                   </Paper>
 
                   <Paper
@@ -2193,7 +2193,7 @@ export default function CarrierPage() {
                       borderRadius: '12px',
                     }}
                   >
-                    <CarrierRouteMap pickup={pickup} drop={drop} height={300} />
+                    <CarrierRouteMap pickup={pickup} drop={drop} height={390} />
                   </Paper>
 
                   <Paper

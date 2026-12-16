@@ -39,6 +39,26 @@ interface CarrierRouteMapProps {
   height?: number | { xs: number; md: number };
 }
 
+function getCleanMapStyleUrl(isLight: boolean): string {
+  return isLight
+    ? 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json'
+    : 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json';
+}
+
+function reduceMapLabelClutter(map: maplibregl.Map): void {
+  try {
+    const layers = map.getStyle()?.layers;
+    if (!layers) return;
+    for (const layer of layers) {
+      if (/^(poi|housenumber|roadname_|watername_lake_pois)/i.test(layer.id)) {
+        map.setLayoutProperty(layer.id, 'visibility', 'none');
+      }
+    }
+  } catch {
+    // ignore style inspection errors
+  }
+}
+
 async function fetchRoadRoute(
   from: { lat: number; lng: number },
   to: { lat: number; lng: number },
@@ -78,6 +98,7 @@ export default function CarrierRouteMap({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markersRef = useRef<maplibregl.Marker[]>([]);
+  const [mapInstanceVersion, setMapInstanceVersion] = useState(0);
   const [routeMeta, setRouteMeta] = useState<{ distanceKm: number; durationMin: number } | null>(
     null,
   );
@@ -98,25 +119,21 @@ export default function CarrierRouteMap({
 
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: {
-        version: 8,
-        sources: {
-          osm: {
-            type: 'raster',
-            tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
-            tileSize: 256,
-            attribution: '&copy; OpenStreetMap contributors',
-          },
-        },
-        layers: [{ id: 'osm', type: 'raster', source: 'osm' }],
-      },
+      style: getCleanMapStyleUrl(isLight),
       center: initialCenter,
       zoom: 12,
       attributionControl: false,
     });
 
+    map.on('styledata', () => {
+      reduceMapLabelClutter(map);
+    });
+    map.once('load', () => {
+      reduceMapLabelClutter(map);
+    });
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
     mapRef.current = map;
+    setMapInstanceVersion((v) => v + 1);
 
     return () => {
       markersRef.current.forEach((m) => m.remove());
@@ -124,7 +141,7 @@ export default function CarrierRouteMap({
       map.remove();
       mapRef.current = null;
     };
-  }, []);
+  }, [isLight]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -183,6 +200,9 @@ export default function CarrierRouteMap({
         if (map.isStyleLoaded() && map.getLayer('carrier-route-line')) {
           map.removeLayer('carrier-route-line');
         }
+        if (map.isStyleLoaded() && map.getLayer('carrier-route-casing')) {
+          map.removeLayer('carrier-route-casing');
+        }
         if (map.isStyleLoaded() && map.getSource('carrier-route')) {
           map.removeSource('carrier-route');
         }
@@ -211,6 +231,7 @@ export default function CarrierRouteMap({
       }
 
       const applySource = () => {
+        reduceMapLabelClutter(map);
         const geojson: GeoJSON.Feature<GeoJSON.LineString> = {
           type: 'Feature',
           properties: {},
@@ -222,19 +243,34 @@ export default function CarrierRouteMap({
         } else {
           map.addSource('carrier-route', { type: 'geojson', data: geojson });
           map.addLayer({
+            id: 'carrier-route-casing',
+            type: 'line',
+            source: 'carrier-route',
+            layout: { 'line-join': 'round', 'line-cap': 'round' },
+            paint: {
+              'line-color': isLight ? '#FFFFFF' : '#0F172A',
+              'line-width': 10,
+              'line-opacity': 0.98,
+            },
+          });
+          map.addLayer({
             id: 'carrier-route-line',
             type: 'line',
             source: 'carrier-route',
             layout: { 'line-join': 'round', 'line-cap': 'round' },
             paint: {
               'line-color': '#FF7900',
-              'line-width': 4,
-              'line-opacity': 0.9,
+              'line-width': 6,
+              'line-opacity': 1,
             },
           });
         }
         coords.forEach((pt) => bounds.extend(pt));
-        map.fitBounds(bounds, { padding: 48, maxZoom: 15, duration: 500 });
+        map.fitBounds(bounds, {
+          padding: { top: 58, right: 58, bottom: 76, left: 56 },
+          maxZoom: 15,
+          duration: 500,
+        });
       };
 
       if (map.isStyleLoaded()) {
@@ -248,6 +284,7 @@ export default function CarrierRouteMap({
 
     return () => controller.abort();
   }, [
+    mapInstanceVersion,
     hasPickup,
     hasDrop,
     hasRider,
@@ -417,17 +454,7 @@ export function CarrierMapPinDialog({
       if (!containerRef.current) return;
       const map = new maplibregl.Map({
         container: containerRef.current,
-        style: {
-          version: 8,
-          sources: {
-            osm: {
-              type: 'raster',
-              tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
-              tileSize: 256,
-            },
-          },
-          layers: [{ id: 'osm', type: 'raster', source: 'osm' }],
-        },
+        style: getCleanMapStyleUrl(isLight),
         center: [initialLng, initialLat],
         zoom: 14,
         attributionControl: false,
@@ -451,7 +478,13 @@ export function CarrierMapPinDialog({
 
       mapRef.current = map;
       markerRef.current = marker;
-      map.once('load', () => map.resize());
+      map.on('styledata', () => {
+        reduceMapLabelClutter(map);
+      });
+      map.once('load', () => {
+        reduceMapLabelClutter(map);
+        map.resize();
+      });
       window.setTimeout(() => map.resize(), 260);
       void reverseGeocode(initialLat, initialLng);
       void ensureMapLocationAndCenter(false);

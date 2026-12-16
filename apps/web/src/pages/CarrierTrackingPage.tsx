@@ -282,7 +282,7 @@ export default function CarrierTrackingPage() {
                   pickup={booking.pickupLocation}
                   drop={booking.dropLocation}
                   riderLocation={booking.deliveryDetails?.lastKnownLocation}
-                  height={{ xs: 230, md: 320 }}
+                  height={{ xs: 290, md: 390 }}
                 />
               </Paper>
 
