@@ -61,7 +61,7 @@ import {
   stopOrderBellAlert,
 } from '../utils/orderAlertAudio';
 
-const COMPACT_MILESTONES: Array<{ key: DeliveryAssignmentStatus; label: string }> = [
+const COMPACT_MILESTONES_ECOMMERCE: Array<{ key: DeliveryAssignmentStatus; label: string }> = [
   { key: 'accepted', label: 'Accepted' },
   { key: 'arrived_pickup', label: 'At Store' },
   { key: 'picked_up', label: 'Picked Up' },
@@ -69,9 +69,20 @@ const COMPACT_MILESTONES: Array<{ key: DeliveryAssignmentStatus; label: string }
   { key: 'delivered', label: 'Delivered' },
 ];
 
-function resolveMilestoneIndex(status: DeliveryAssignmentStatus): number {
+const COMPACT_MILESTONES_CARRIER: Array<{ key: DeliveryAssignmentStatus; label: string }> = [
+  { key: 'accepted', label: 'Accepted' },
+  { key: 'arrived_pickup', label: 'At Pickup' },
+  { key: 'picked_up', label: 'Picked Up' },
+  { key: 'in_transit', label: 'On Way' },
+  { key: 'delivered', label: 'Delivered' },
+];
+
+function resolveMilestoneIndex(
+  status: DeliveryAssignmentStatus,
+  milestones: Array<{ key: DeliveryAssignmentStatus; label: string }>,
+): number {
   if (status === 'arrived_customer') return 3;
-  const idx = COMPACT_MILESTONES.findIndex((s) => s.key === status);
+  const idx = milestones.findIndex((s) => s.key === status);
   return idx >= 0 ? idx : 0;
 }
 
@@ -80,9 +91,21 @@ function formatElapsedSince(isoDate?: string | null, nowMs = Date.now()): string
   const startedMs = new Date(isoDate).getTime();
   if (Number.isNaN(startedMs)) return null;
   const totalSec = Math.max(0, Math.floor((nowMs - startedMs) / 1000));
-  const mins = Math.floor(totalSec / 60);
+  const days = Math.floor(totalSec / 86400);
+  const hours = Math.floor((totalSec % 86400) / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
   const secs = totalSec % 60;
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  const mm = String(mins).padStart(2, '0');
+  const ss = String(secs).padStart(2, '0');
+  if (days > 0) {
+    const hh = String(hours).padStart(2, '0');
+    return `${days}d ${hh}:${mm}:${ss}`;
+  }
+  if (hours > 0) {
+    const hh = String(hours).padStart(2, '0');
+    return `${hh}:${mm}:${ss}`;
+  }
+  return `${mm}:${ss}`;
 }
 
 export default function ActiveDeliveryPage() {
@@ -259,7 +282,9 @@ export default function ActiveDeliveryPage() {
     );
   }
 
-  const activeMilestoneIdx = resolveMilestoneIndex(assignment.status);
+  const isCarrierTask = assignment.taskType === 'carrier';
+  const milestones = isCarrierTask ? COMPACT_MILESTONES_CARRIER : COMPACT_MILESTONES_ECOMMERCE;
+  const activeMilestoneIdx = resolveMilestoneIndex(assignment.status, milestones);
   const dropUnlocked = isAssignmentDropUnlocked(assignment);
   const isTerminal =
     assignment.status === 'delivered' ||
@@ -446,11 +471,11 @@ export default function ActiveDeliveryPage() {
           sx={{
             mt: 1.25,
             display: 'grid',
-            gridTemplateColumns: `repeat(${COMPACT_MILESTONES.length}, 1fr)`,
+            gridTemplateColumns: `repeat(${milestones.length}, 1fr)`,
             gap: 0.65,
           }}
         >
-          {COMPACT_MILESTONES.map((step, idx) => {
+          {milestones.map((step, idx) => {
             const done = idx <= activeMilestoneIdx;
             const current = idx === activeMilestoneIdx;
             return (
@@ -825,7 +850,9 @@ export default function ActiveDeliveryPage() {
                   {lockedDestinationArea}
                 </Typography>
                 <Typography variant="caption" sx={{ display: 'block', fontSize: '0.74rem', color: '#64748B', lineHeight: 1.35 }}>
-                  Customer address and phone number unlock after pickup confirmation.
+                  {assignment.taskType === 'carrier'
+                    ? 'Receiver address and phone number unlock after pickup confirmation.'
+                    : 'Customer address and phone number unlock after pickup confirmation.'}
                 </Typography>
               </Box>
             </Stack>
@@ -865,7 +892,7 @@ export default function ActiveDeliveryPage() {
                 href={`tel:${assignment.pickupLocation.phone}`}
                 sx={{ flexShrink: 0, minHeight: 24, px: 0.75, fontSize: '0.72rem', color: '#047857', fontWeight: 700 }}
               >
-                Call Store
+                {assignment.taskType === 'carrier' ? 'Call Sender' : 'Call Store'}
               </Button>
             </Stack>
           </Paper>
@@ -891,7 +918,7 @@ export default function ActiveDeliveryPage() {
                   noWrap
                   sx={{ fontWeight: 800, color: '#047857', fontSize: '0.69rem', letterSpacing: '0.04em' }}
                 >
-                  STEP 2 • CUSTOMER DROP
+                  {assignment.taskType === 'carrier' ? 'STEP 2 • RECEIVER DROP' : 'STEP 2 • CUSTOMER DROP'}
                 </Typography>
               </Stack>
               <Stack direction="row" spacing={0.65} alignItems="center" sx={{ flexShrink: 0 }}>
@@ -1125,9 +1152,13 @@ export default function ActiveDeliveryPage() {
                   </Alert>
                 )}
                 <SwipeToConfirmButton
-                  label="Slide to Start Customer Ride"
+                  label={assignment.taskType === 'carrier' ? 'Slide to Start Drop Ride' : 'Slide to Start Customer Ride'}
                   loadingLabel="Starting Transit..."
-                  helperText="Slide when leaving the store with the parcel."
+                  helperText={
+                    assignment.taskType === 'carrier'
+                      ? 'Slide when leaving pickup point with the parcel.'
+                      : 'Slide when leaving the store with the parcel.'
+                  }
                   color="blue"
                   disabled={!liveRiderCoords}
                   isLoading={progressMutation.isPending}

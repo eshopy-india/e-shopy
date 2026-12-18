@@ -322,6 +322,7 @@ const serviceRoutes: Array<{ path: string; target: string }> = [
   { path: '/api/v1/delivery/orders', target: orderTarget },
   { path: '/api/v1/delivery/assignments', target: orderTarget },
   { path: '/api/v1/delivery/earnings', target: orderTarget },
+  { path: '/api/v1/delivery/dispatch', target: orderTarget },
   { path: '/api/v1/admin/delivery', target: orderTarget },
   { path: '/api/v1/carrier', target: orderTarget },
   { path: '/api/v1/admin/carrier', target: orderTarget },

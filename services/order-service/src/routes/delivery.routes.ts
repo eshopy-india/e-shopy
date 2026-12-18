@@ -28,6 +28,7 @@ import {
   getAdminRiderTestContext,
   adminCreateAndAssignTestOrder,
   getCustomerOrderDelivery,
+  sweepDispatchQueue,
 } from '../controllers/delivery.controller.js';
 import { attachUser, requireAuth, requireRole } from '../middleware/auth.middleware.js';
 
@@ -50,6 +51,7 @@ router.get('/delivery/earnings', requireAuth, getMyEarnings);
 router.get('/delivery/earnings/withdrawals', requireAuth, listMyWithdrawals);
 router.post('/delivery/earnings/withdraw', requireAuth, createWithdrawalRequest);
 router.post('/delivery/earnings/withdrawals/:id/cancel', requireAuth, cancelMyWithdrawalRequest);
+router.post('/delivery/dispatch/sweep', requireAuth, sweepDispatchQueue);
 
 // Customer tracking
 router.get('/orders/:id/delivery', requireAuth, getCustomerOrderDelivery);

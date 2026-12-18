@@ -19,6 +19,13 @@ import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import type { SearchResult } from '@ornate/types';
 
 
+interface CategoryNode {
+  id: string;
+  name: string;
+  slug: string;
+  children?: Array<{ id: string; name: string; slug: string }>;
+}
+
 export default function SearchPage() {
   const theme = useTheme();
   const isLight = theme.palette.mode === 'light';
@@ -32,6 +39,7 @@ export default function SearchPage() {
 
   const [q, setQ] = useState(queryParam);
   const [category, setCategory] = useState(categoryParam);
+  const [subcategory, setSubcategory] = useState('');
   const [sort, setSort] = useState(sortParam);
   const [page, setPage] = useState(pageParam);
   const [inStock, setInStock] = useState(false);
@@ -61,10 +69,10 @@ export default function SearchPage() {
   });
 
   const { data: apiCategories } = useQuery({
-    queryKey: ['all-categories'],
+    queryKey: ['all-categories-tree'],
     queryFn: async () => {
-      const { data } = await api.get('/categories');
-      return data.data as Array<{ id: string; name: string; slug: string }>;
+      const { data } = await api.get('/categories?tree=true');
+      return data.data as CategoryNode[];
     },
   });
 
@@ -72,10 +80,39 @@ export default function SearchPage() {
   const searchData = apiSearchData;
   const categories = apiCategories ?? [];
 
+  // Sync URL categoryParam to parent category + optional subcategory
+  useEffect(() => {
+    if (!categoryParam) {
+      setCategory('');
+      setSubcategory('');
+      return;
+    }
+    const rootMatch = categories.find((c) => c.slug === categoryParam);
+    if (rootMatch) {
+      setCategory(rootMatch.slug);
+      setSubcategory('');
+      return;
+    }
+    for (const root of categories) {
+      const subMatch = root.children?.find((sub) => sub.slug === categoryParam);
+      if (subMatch) {
+        setCategory(root.slug);
+        setSubcategory(subMatch.slug);
+        return;
+      }
+    }
+    setCategory(categoryParam);
+    setSubcategory('');
+  }, [categoryParam, categories]);
+
+  const selectedCategoryObj = categories.find((c) => c.slug === category);
+  const availableSubcategories = selectedCategoryObj?.children ?? [];
+
   const applyFilters = () => {
     const next = new URLSearchParams();
+    const effectiveCategory = subcategory || category;
     if (q) next.set('q', q);
-    if (category) next.set('category', category);
+    if (effectiveCategory) next.set('category', effectiveCategory);
     if (sort) next.set('sort', sort);
     next.set('page', '1');
     setSearchParams(next);
@@ -86,6 +123,7 @@ export default function SearchPage() {
   const handleClearFilters = () => {
     setQ('');
     setCategory('');
+    setSubcategory('');
     setSort('newest');
     setInStock(false);
     setPriceRange([0, 150000]);
@@ -124,21 +162,46 @@ export default function SearchPage() {
 
       {/* Category */}
       <Typography variant="caption" fontWeight={800} color="text.secondary" textTransform="uppercase" sx={{ mb: 1, display: 'block' }}>
-        Department
+        Category
       </Typography>
-      <FormControl fullWidth size="small" sx={{ mb: 3 }}>
+      <FormControl fullWidth size="small" sx={{ mb: availableSubcategories.length > 0 ? 2.5 : 3 }}>
         <Select
           value={category}
-          onChange={(e) => setCategory(e.target.value)}
+          onChange={(e) => {
+            setCategory(e.target.value);
+            setSubcategory('');
+          }}
           displayEmpty
           sx={{ borderRadius: 2 }}
         >
-          <MenuItem value="">All Departments</MenuItem>
-          {categories?.map((cat) => (
+          <MenuItem value="">All Categories</MenuItem>
+          {categories.map((cat) => (
             <MenuItem key={cat.id} value={cat.slug}>{cat.name}</MenuItem>
           ))}
         </Select>
       </FormControl>
+
+      {/* Sub-Category (shown when selected category has subcategories) */}
+      {category && availableSubcategories.length > 0 && (
+        <>
+          <Typography variant="caption" fontWeight={800} color="text.secondary" textTransform="uppercase" sx={{ mb: 1, display: 'block' }}>
+            Sub-Category
+          </Typography>
+          <FormControl fullWidth size="small" sx={{ mb: 3 }}>
+            <Select
+              value={subcategory}
+              onChange={(e) => setSubcategory(e.target.value)}
+              displayEmpty
+              sx={{ borderRadius: 2 }}
+            >
+              <MenuItem value="">All {selectedCategoryObj?.name || 'Sub-Categories'}</MenuItem>
+              {availableSubcategories.map((sub) => (
+                <MenuItem key={sub.id} value={sub.slug}>{sub.name}</MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+        </>
+      )}
 
       {/* Price Range */}
       <Typography variant="caption" fontWeight={800} color="text.secondary" textTransform="uppercase" sx={{ mb: 1, display: 'block' }}>
@@ -195,18 +258,31 @@ export default function SearchPage() {
   return (
     <Container maxWidth="lg" sx={{ py: { xs: 3, md: 5 }, pb: { xs: 12, md: 8 } }}>
       <PageBreadcrumbs
-        items={[
-          { label: 'Home', to: '/' },
-          ...(categoryParam
-            ? [
-                { label: 'Catalog', to: '/search' },
-                {
-                  label:
-                    categories.find((c) => c.slug === categoryParam)?.name || categoryParam,
-                },
-              ]
-            : [{ label: queryParam ? `Search: "${queryParam}"` : 'Catalog' }]),
-        ]}
+        items={(() => {
+          if (!categoryParam) {
+            return [
+              { label: 'Home', to: '/' },
+              { label: queryParam ? `Search: "${queryParam}"` : 'Catalog' },
+            ];
+          }
+          const parentRoot = categories.find(
+            (c) => c.slug === categoryParam || c.children?.some((s) => s.slug === categoryParam)
+          );
+          const subNode = parentRoot?.children?.find((s) => s.slug === categoryParam);
+          if (parentRoot && subNode) {
+            return [
+              { label: 'Home', to: '/' },
+              { label: 'Catalog', to: '/search' },
+              { label: parentRoot.name, to: `/search?category=${parentRoot.slug}` },
+              { label: subNode.name },
+            ];
+          }
+          return [
+            { label: 'Home', to: '/' },
+            { label: 'Catalog', to: '/search' },
+            { label: parentRoot?.name || categoryParam },
+          ];
+        })()}
       />
       {/* Search Header Bar */}
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 2, mb: 3 }}>

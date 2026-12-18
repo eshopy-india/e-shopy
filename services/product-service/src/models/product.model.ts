@@ -35,8 +35,11 @@ export interface IProductVariant {
   id: string;
   sku: string;
   attributes: IProductAttribute[];
+  specifications?: IProductAttribute[];
   stock: number;
+  mrpOverride?: number | null;
   sellingPriceOverride?: number | null;
+  images?: string[];
 }
 
 export interface IPriceHistoryEntry {
@@ -161,8 +164,11 @@ const productSchema = new Schema<IProduct>(
         id: { type: String, required: true, default: () => new mongoose.Types.ObjectId().toString() },
         sku: { type: String, required: true },
         attributes: [{ key: String, value: String }],
+        specifications: [{ key: String, value: String }],
         stock: { type: Number, default: 0 },
+        mrpOverride: { type: Number, default: null },
         sellingPriceOverride: { type: Number, default: null },
+        images: [{ type: String }],
       },
     ],
     seoTitle: { type: String },

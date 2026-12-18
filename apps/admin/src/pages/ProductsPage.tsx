@@ -20,10 +20,13 @@ import {
   Unarchive as UnarchiveIcon,
   PauseCircleOutline as PauseCircleIcon,
   Close as CloseIcon,
+  Visibility as VisibilityIcon,
 } from '@mui/icons-material';
 import api from '../api/client';
 import type { AdminProduct } from '@ornate/types';
 import { ProductImageUploader, type ProductImageItem } from '../components/ProductImageUploader';
+import ProductVariantsEditor, { type KeyValueItem, type VariantFormItem } from '../components/ProductVariantsEditor';
+import ProductPreviewDialog, { type ProductPreviewData } from '../components/ProductPreviewDialog';
 import FilterOptions from '../components/FilterOptions';
 import { TablePaginationBar, usePagination } from '../components/PaginatedTable';
 import {
@@ -142,6 +145,7 @@ export default function ProductsPage() {
   const [viewTab, setViewTab] = useState<'catalog' | 'archived'>('catalog');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkArchiveConfirmOpen, setBulkArchiveConfirmOpen] = useState(false);
+  const [previewData, setPreviewData] = useState<ProductPreviewData | null>(null);
 
   // Toast notification state
   const [toast, setToast] = useState<{
@@ -191,6 +195,8 @@ export default function ProductsPage() {
     isPublished: true,
     isFeatured: false,
     images: [] as ProductImageItem[],
+    attributes: [] as KeyValueItem[],
+    variants: [] as VariantFormItem[],
   });
 
   const { data: productsData, isLoading, isFetching, refetch } = useQuery<{ items: AdminProduct[]; total?: number; pagination?: { total?: number } }>({
@@ -367,6 +373,38 @@ export default function ProductsPage() {
         ? `${form.netQtyValue.trim()} ${form.netQtyUnit}`.trim()
         : null;
 
+      const cleanAttributes = form.attributes
+        .filter((a) => a.key.trim() && a.value.trim())
+        .map((a) => ({ key: a.key.trim(), value: a.value.trim() }));
+
+      const cleanVariants = form.variants.map((v, idx) => {
+        const vSku = v.sku.trim().toUpperCase();
+        if (!vSku) {
+          throw new Error(`Variant #${idx + 1} is missing a SKU.`);
+        }
+        const mrpOverrideNum = v.mrpOverride.trim() ? Math.round(parseFloat(v.mrpOverride) * 100) : null;
+        const sellOverrideNum = v.sellingPriceOverride.trim() ? Math.round(parseFloat(v.sellingPriceOverride) * 100) : null;
+        return {
+          ...(v.id ? { id: v.id } : {}),
+          sku: vSku,
+          attributes: v.attributes
+            .filter((a) => a.key.trim() && a.value.trim())
+            .map((a) => ({ key: a.key.trim(), value: a.value.trim() })),
+          specifications: v.specifications
+            .filter((s) => s.key.trim() && s.value.trim())
+            .map((s) => ({ key: s.key.trim(), value: s.value.trim() })),
+          stock: Math.max(0, parseInt(v.stock, 10) || 0),
+          mrpOverride: mrpOverrideNum !== null && !Number.isNaN(mrpOverrideNum) ? mrpOverrideNum : null,
+          sellingPriceOverride: sellOverrideNum !== null && !Number.isNaN(sellOverrideNum) ? sellOverrideNum : null,
+          images: v.images,
+        };
+      });
+
+      const effectiveStock =
+        cleanVariants.length > 0
+          ? cleanVariants.reduce((sum, v) => sum + v.stock, 0)
+          : (Number.isNaN(stockNum) ? 0 : stockNum);
+
       const payload = {
         name: form.name.trim(),
         sku: form.sku.trim().toUpperCase(),
@@ -397,11 +435,13 @@ export default function ProductsPage() {
             }
             : null,
         },
-        stock: Number.isNaN(stockNum) ? 0 : stockNum,
+        stock: effectiveStock,
         lowStockThreshold: Number.isNaN(thresholdNum) ? 5 : thresholdNum,
         status: form.status,
         isPublished: form.isPublished,
         isFeatured: form.isFeatured,
+        attributes: cleanAttributes,
+        variants: cleanVariants,
         images: form.images.map((img, idx) => ({
           id: img.id || `img_${idx}`,
           url: img.url,
@@ -613,6 +653,8 @@ export default function ProductsPage() {
       isPublished: true,
       isFeatured: false,
       images: [],
+      attributes: [],
+      variants: [],
     });
     setFormError(null);
     setSkuError(null);
@@ -684,6 +726,17 @@ export default function ProductsPage() {
       isPublished: isActiveStatus,
       isFeatured: Boolean(p.isFeatured),
       images: initialImages,
+      attributes: (p.attributes || []).map((a) => ({ key: a.key, value: a.value })),
+      variants: (p.variants || []).map((v) => ({
+        id: v.id,
+        sku: v.sku || '',
+        attributes: (v.attributes || []).map((a) => ({ key: a.key, value: a.value })),
+        specifications: (v.specifications || []).map((s) => ({ key: s.key, value: s.value })),
+        stock: String(v.stock ?? 0),
+        mrpOverride: v.mrpOverride != null ? String(v.mrpOverride / 100) : '',
+        sellingPriceOverride: v.sellingPriceOverride != null ? String(v.sellingPriceOverride / 100) : '',
+        images: Array.isArray(v.images) ? v.images : [],
+      })),
     });
     setFormError(null);
     setSkuError(null);
@@ -1956,6 +2009,17 @@ export default function ProductsPage() {
             </Grid>
 
             <Grid item xs={12}>
+              <ProductVariantsEditor
+                baseSku={form.sku}
+                attributes={form.attributes}
+                onAttributesChange={(attributes) => setForm((prev) => ({ ...prev, attributes }))}
+                variants={form.variants}
+                onVariantsChange={(variants) => setForm((prev) => ({ ...prev, variants }))}
+                productImages={form.images}
+              />
+            </Grid>
+
+            <Grid item xs={12}>
               <Paper
                 elevation={0}
                 sx={{
@@ -2030,20 +2094,74 @@ export default function ProductsPage() {
             </Grid>
           </Grid>
         </DialogContent>
-        <DialogActions sx={{ px: 3, py: 2 }}>
-          <Button onClick={() => setDialogOpen(false)} sx={{ fontWeight: 700, color: '#64748b' }}>
-            Cancel
-          </Button>
+        <DialogActions sx={{ px: 3, py: 2, justifyContent: 'space-between' }}>
           <Button
-            variant="contained"
-            onClick={() => saveMutation.mutate()}
-            disabled={saveMutation.isPending}
-            sx={{ bgcolor: '#FF7900', fontWeight: 800, borderRadius: '6px', px: 3, '&:hover': { bgcolor: '#E85D04' } }}
+            variant="outlined"
+            startIcon={<VisibilityIcon />}
+            onClick={() => {
+              const catObj = categories.find((c: any) => (c.id || c._id) === form.category);
+              const subcatObj = (catObj?.children || []).find((sc: any) => (sc.id || sc._id) === form.subcategoryId);
+              const netQty = form.netQtyValue.trim() ? `${form.netQtyValue.trim()} ${form.netQtyUnit}`.trim() : null;
+              const previewVariants = form.variants.map((v, idx) => ({
+                id: v.id || `preview-${idx}`,
+                sku: v.sku.trim().toUpperCase() || `${form.sku || 'PRD'}-V${idx + 1}`,
+                attributes: v.attributes.filter((a) => a.key.trim() || a.value.trim()),
+                specifications: v.specifications.filter((s) => s.key.trim() || s.value.trim()),
+                stock: Math.max(0, parseInt(v.stock, 10) || 0),
+                mrpOverridePaise: v.mrpOverride.trim() ? Math.round(parseFloat(v.mrpOverride) * 100) : null,
+                sellingPriceOverridePaise: v.sellingPriceOverride.trim()
+                  ? Math.round(parseFloat(v.sellingPriceOverride) * 100)
+                  : null,
+                images: v.images,
+              }));
+              const effectiveStock =
+                previewVariants.length > 0
+                  ? previewVariants.reduce((sum, v) => sum + v.stock, 0)
+                  : Math.max(0, parseInt(form.stock, 10) || 0);
+              setPreviewData({
+                name: form.name.trim() || 'Untitled Product',
+                sku: form.sku.trim().toUpperCase(),
+                brand: form.brand.trim() || undefined,
+                categoryName: catObj?.name,
+                subcategoryName: subcatObj?.name,
+                netQuantity: netQty,
+                shortDescription: form.shortDescription,
+                longDescription: form.longDescription,
+                mrpPaise: Math.round((mrpNum || 0) * 100),
+                sellingPricePaise: finalSellingPaisePreview,
+                dealPricePaise: finalDealPaisePreview > 0 ? finalDealPaisePreview : null,
+                stock: effectiveStock,
+                images: form.images.map((img) => ({ id: img.id, url: img.url, alt: img.alt || form.name })),
+                attributes: form.attributes.filter((a) => a.key.trim() || a.value.trim()),
+                variants: previewVariants,
+                isPublished: form.status === 'active' && form.isPublished,
+              });
+            }}
+            sx={{ fontWeight: 700, borderRadius: '6px' }}
           >
-            {saveMutation.isPending ? 'Saving…' : 'Save & Publish Product'}
+            Preview
           </Button>
+          <Stack direction="row" spacing={1.5}>
+            <Button onClick={() => setDialogOpen(false)} sx={{ fontWeight: 700, color: '#64748b' }}>
+              Cancel
+            </Button>
+            <Button
+              variant="contained"
+              onClick={() => saveMutation.mutate()}
+              disabled={saveMutation.isPending}
+              sx={{ bgcolor: '#FF7900', fontWeight: 800, borderRadius: '6px', px: 3, '&:hover': { bgcolor: '#E85D04' } }}
+            >
+              {saveMutation.isPending ? 'Saving…' : 'Save & Publish Product'}
+            </Button>
+          </Stack>
         </DialogActions>
       </Dialog>
+
+      <ProductPreviewDialog
+        open={Boolean(previewData)}
+        onClose={() => setPreviewData(null)}
+        product={previewData}
+      />
 
       {/* Archive / Delete Confirmation Dialog */}
       <Dialog

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Outlet, useNavigate, useLocation, Link as RouterLink } from 'react-router';
+import ErrorBoundary from '../components/ErrorBoundary';
 import {
   Box,
   Drawer,
@@ -261,7 +262,9 @@ export default function SellerLayout() {
           minHeight: 'calc(100vh - 64px)',
         }}
       >
-        <Outlet />
+        <ErrorBoundary key={location.pathname}>
+          <Outlet />
+        </ErrorBoundary>
       </Box>
     </Box>
   );

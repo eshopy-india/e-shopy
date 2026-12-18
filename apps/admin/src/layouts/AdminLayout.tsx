@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Outlet, useNavigate, useLocation, Link as RouterLink } from 'react-router';
+import ErrorBoundary from '../components/ErrorBoundary.tsx';
 import { useQuery } from '@tanstack/react-query';
 import {
   Badge,
@@ -326,7 +327,9 @@ export default function AdminLayout() {
 
         {/* Content Body */}
         <Box component="main" sx={{ flexGrow: 1, p: { xs: 2, sm: 3, md: 4 } }}>
-          <Outlet />
+          <ErrorBoundary key={location.pathname}>
+            <Outlet />
+          </ErrorBoundary>
         </Box>
       </Box>
     </Box>

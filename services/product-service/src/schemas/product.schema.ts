@@ -46,10 +46,14 @@ export const createProductSchema = z.object({
     variants: z
       .array(
         z.object({
+          id: z.string().optional(),
           sku: z.string().min(1),
           attributes: z.array(z.object({ key: z.string(), value: z.string() })),
+          specifications: z.array(z.object({ key: z.string(), value: z.string() })).optional(),
           stock: z.number().int().nonnegative(),
+          mrpOverride: z.number().int().nonnegative().nullable().optional(),
           sellingPriceOverride: z.number().int().nonnegative().nullable().optional(),
+          images: z.array(z.string()).optional(),
         }),
       )
       .optional(),

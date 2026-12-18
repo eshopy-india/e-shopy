@@ -35,10 +35,13 @@ import {
   Inventory2 as ProductsIcon,
   Edit as EditIcon,
   Autorenew as RefreshIcon,
+  Visibility as VisibilityIcon,
 } from '@mui/icons-material';
 import api from '../api/client';
 import { useSellerAuthStore } from '../store/auth.store';
 import { ProductImageUploader, type ProductImageItem } from '../components/ProductImageUploader';
+import ProductVariantsEditor, { type KeyValueItem, type VariantFormItem } from '../components/ProductVariantsEditor';
+import ProductPreviewDialog, { type ProductPreviewData } from '../components/ProductPreviewDialog';
 
 const NET_QUANTITY_UNITS = [
   'ml', 'L', 'g', 'kg', 'mg', 'pcs', 'pack', 'pair', 'set', 'box', 'bottle', 'jar', 'tab', 'cap', 'cm', 'm',
@@ -326,6 +329,8 @@ export default function ProductsPage() {
   const [netQtyUnit, setNetQtyUnit] = useState('ml');
   const [images, setImages] = useState<ProductImageItem[]>([]);
   const [shortDescription, setShortDescription] = useState('');
+  const [attributes, setAttributes] = useState<KeyValueItem[]>([]);
+  const [variants, setVariants] = useState<VariantFormItem[]>([]);
   const [addStatus, setAddStatus] = useState<'active' | 'inactive'>('active');
 
   // Edit Product Dialog State
@@ -347,7 +352,66 @@ export default function ProductsPage() {
   const [editNetQtyUnit, setEditNetQtyUnit] = useState('ml');
   const [editImages, setEditImages] = useState<ProductImageItem[]>([]);
   const [editShortDescription, setEditShortDescription] = useState('');
+  const [editAttributes, setEditAttributes] = useState<KeyValueItem[]>([]);
+  const [editVariants, setEditVariants] = useState<VariantFormItem[]>([]);
   const [editStatus, setEditStatus] = useState<'active' | 'inactive'>('active');
+  const [previewData, setPreviewData] = useState<ProductPreviewData | null>(null);
+
+  const openSellerPreview = (mode: 'create' | 'edit') => {
+    const isEdit = mode === 'edit';
+    const rawName = isEdit ? editName : name;
+    const rawSku = isEdit ? (editingProduct?.sku || 'PRD') : (sku.trim().toUpperCase() || generateAutoSku(brand, name, seller?.subcategoryName || seller?.categoryName, skuSuffix));
+    const rawBrand = isEdit ? editBrand : brand;
+    const rawMrp = isEdit ? editMrp : mrp;
+    const rawSell = isEdit ? editSellingPrice : sellingPrice;
+    const rawInward = isEdit ? (editInwardPrice || editSellingPrice) : (inwardPrice || sellingPrice);
+    const rawInclGst = isEdit ? editIncludeGstOnTop : includeGstOnTop;
+    const rawStock = isEdit ? editStock : stock;
+    const rawNetVal = isEdit ? editNetQtyValue : netQtyValue;
+    const rawNetUnit = isEdit ? editNetQtyUnit : netQtyUnit;
+    const rawDesc = isEdit ? editShortDescription : shortDescription;
+    const rawImages = isEdit ? editImages : images;
+    const rawAttrs = isEdit ? editAttributes : attributes;
+    const rawVars = isEdit ? editVariants : variants;
+    const rawStatus = isEdit ? editStatus : addStatus;
+    const calc = computeGstBreakdown(rawMrp, rawSell, rawInward, rawInclGst);
+    const subcatName =
+      categorySubcategories.find((sc) => sc.id === selectedSubcategoryId)?.name || seller?.subcategoryName;
+
+    const previewVariants = rawVars.map((v, idx) => ({
+      id: v.id || `preview-${idx}`,
+      sku: v.sku.trim().toUpperCase() || `${rawSku}-V${idx + 1}`,
+      attributes: v.attributes.filter((a) => a.key.trim() || a.value.trim()),
+      specifications: v.specifications.filter((s) => s.key.trim() || s.value.trim()),
+      stock: Math.max(0, parseInt(v.stock, 10) || 0),
+      mrpOverridePaise: v.mrpOverride.trim() ? Math.round(parseFloat(v.mrpOverride) * 100) : null,
+      sellingPriceOverridePaise: v.sellingPriceOverride.trim()
+        ? Math.round(parseFloat(v.sellingPriceOverride) * 100)
+        : null,
+      images: v.images,
+    }));
+    const effectiveStock =
+      previewVariants.length > 0
+        ? previewVariants.reduce((sum, v) => sum + v.stock, 0)
+        : Math.max(0, parseInt(rawStock, 10) || 0);
+
+    setPreviewData({
+      name: rawName.trim() || 'Untitled Product',
+      sku: rawSku,
+      brand: rawBrand.trim() || undefined,
+      categoryName: seller?.categoryName,
+      subcategoryName: subcatName,
+      netQuantity: rawNetVal.trim() ? `${rawNetVal.trim()} ${rawNetUnit}`.trim() : null,
+      shortDescription: rawDesc.trim() || undefined,
+      mrpPaise: calc.mrpPaise,
+      sellingPricePaise: calc.finalSellingPaise,
+      stock: effectiveStock,
+      images: rawImages.map((img) => ({ id: img.id, url: img.url, alt: img.alt || rawName })),
+      attributes: rawAttrs.filter((a) => a.key.trim() || a.value.trim()),
+      variants: previewVariants,
+      isPublished: rawStatus === 'active',
+    });
+  };
 
   const loadProducts = async () => {
     setIsLoading(true);
@@ -527,6 +591,19 @@ export default function ProductsPage() {
       order: img.order ?? idx,
     }));
     setEditImages(initialImages);
+    setEditAttributes((prod.attributes || []).map((a: any) => ({ key: a.key || '', value: a.value || '' })));
+    setEditVariants(
+      (prod.variants || []).map((v: any) => ({
+        id: v.id,
+        sku: v.sku || '',
+        attributes: (v.attributes || []).map((a: any) => ({ key: a.key || '', value: a.value || '' })),
+        specifications: (v.specifications || []).map((s: any) => ({ key: s.key || '', value: s.value || '' })),
+        stock: String(v.stock ?? 0),
+        mrpOverride: v.mrpOverride != null ? String(v.mrpOverride / 100) : '',
+        sellingPriceOverride: v.sellingPriceOverride != null ? String(v.sellingPriceOverride / 100) : '',
+        images: Array.isArray(v.images) ? v.images : [],
+      })),
+    );
     setEditError(null);
     setOpenEditModal(true);
   };
@@ -556,6 +633,43 @@ export default function ProductsPage() {
       return;
     }
 
+    const prepareVariants = (raw: VariantFormItem[]) =>
+      raw.map((v, idx) => {
+        const vSku = v.sku.trim().toUpperCase();
+        if (!vSku) throw new Error(`Variant #${idx + 1} is missing a SKU.`);
+        const mrpOverrideNum = v.mrpOverride.trim() ? Math.round(parseFloat(v.mrpOverride) * 100) : null;
+        const sellOverrideNum = v.sellingPriceOverride.trim() ? Math.round(parseFloat(v.sellingPriceOverride) * 100) : null;
+        return {
+          ...(v.id ? { id: v.id } : {}),
+          sku: vSku,
+          attributes: v.attributes
+            .filter((a) => a.key.trim() && a.value.trim())
+            .map((a) => ({ key: a.key.trim(), value: a.value.trim() })),
+          specifications: v.specifications
+            .filter((s) => s.key.trim() && s.value.trim())
+            .map((s) => ({ key: s.key.trim(), value: s.value.trim() })),
+          stock: Math.max(0, parseInt(v.stock, 10) || 0),
+          mrpOverride: mrpOverrideNum !== null && !Number.isNaN(mrpOverrideNum) ? mrpOverrideNum : null,
+          sellingPriceOverride: sellOverrideNum !== null && !Number.isNaN(sellOverrideNum) ? sellOverrideNum : null,
+          images: v.images,
+        };
+      });
+
+    let cleanEditVariants: ReturnType<typeof prepareVariants> = [];
+    try {
+      cleanEditVariants = prepareVariants(editVariants);
+    } catch (err: any) {
+      setEditError(err?.message || 'Invalid variant details.');
+      return;
+    }
+    const cleanEditAttributes = editAttributes
+      .filter((a) => a.key.trim() && a.value.trim())
+      .map((a) => ({ key: a.key.trim(), value: a.value.trim() }));
+    const effectiveEditStock =
+      cleanEditVariants.length > 0
+        ? cleanEditVariants.reduce((sum, v) => sum + v.stock, 0)
+        : (parseInt(editStock, 10) || 0);
+
     setIsUpdating(true);
     try {
       const prodId = editingProduct.id || editingProduct._id;
@@ -565,10 +679,12 @@ export default function ProductsPage() {
         brand: editBrand.trim() || undefined,
         netQuantity: editNetQtyValue.trim() ? `${editNetQtyValue.trim()} ${editNetQtyUnit}`.trim() : null,
         shortDescription: editShortDescription.trim() || undefined,
-        stock: parseInt(editStock, 10) || 0,
+        stock: effectiveEditStock,
         lowStockThreshold: parseInt(editLowStockThreshold, 10) || 3,
         status: editStatus,
         isPublished: isAct,
+        attributes: cleanEditAttributes,
+        variants: cleanEditVariants,
         pricing: {
           mrp: calc.mrpPaise,
           baseSellingPrice: calc.baseSellingPaise,
@@ -632,6 +748,40 @@ export default function ProductsPage() {
       return;
     }
 
+    let cleanVariants: Array<Record<string, any>> = [];
+    try {
+      cleanVariants = variants.map((v, idx) => {
+        const vSku = v.sku.trim().toUpperCase();
+        if (!vSku) throw new Error(`Variant #${idx + 1} is missing a SKU.`);
+        const mrpOverrideNum = v.mrpOverride.trim() ? Math.round(parseFloat(v.mrpOverride) * 100) : null;
+        const sellOverrideNum = v.sellingPriceOverride.trim() ? Math.round(parseFloat(v.sellingPriceOverride) * 100) : null;
+        return {
+          sku: vSku,
+          attributes: v.attributes
+            .filter((a) => a.key.trim() && a.value.trim())
+            .map((a) => ({ key: a.key.trim(), value: a.value.trim() })),
+          specifications: v.specifications
+            .filter((s) => s.key.trim() && s.value.trim())
+            .map((s) => ({ key: s.key.trim(), value: s.value.trim() })),
+          stock: Math.max(0, parseInt(v.stock, 10) || 0),
+          mrpOverride: mrpOverrideNum !== null && !Number.isNaN(mrpOverrideNum) ? mrpOverrideNum : null,
+          sellingPriceOverride: sellOverrideNum !== null && !Number.isNaN(sellOverrideNum) ? sellOverrideNum : null,
+          images: v.images,
+        };
+      });
+    } catch (err: any) {
+      setModalError(err?.message || 'Invalid variant details.');
+      return;
+    }
+
+    const cleanAttributes = attributes
+      .filter((a) => a.key.trim() && a.value.trim())
+      .map((a) => ({ key: a.key.trim(), value: a.value.trim() }));
+    const effectiveStock =
+      cleanVariants.length > 0
+        ? cleanVariants.reduce((sum, v) => sum + v.stock, 0)
+        : (parseInt(stock, 10) || 0);
+
     setIsSubmitting(true);
     try {
       const isAct = addStatus === 'active';
@@ -642,10 +792,12 @@ export default function ProductsPage() {
         subcategoryId: selectedSubcategoryId || seller?.subcategoryId || undefined,
         netQuantity: netQtyValue.trim() ? `${netQtyValue.trim()} ${netQtyUnit}`.trim() : null,
         shortDescription: shortDescription.trim() || undefined,
-        stock: parseInt(stock, 10) || 0,
+        stock: effectiveStock,
         lowStockThreshold: parseInt(lowStockThreshold, 10) || 3,
         status: addStatus,
         isPublished: isAct,
+        attributes: cleanAttributes,
+        variants: cleanVariants,
         pricing: {
           mrp: calc.mrpPaise,
           baseSellingPrice: calc.baseSellingPaise,
@@ -678,6 +830,8 @@ export default function ProductsPage() {
         setNetQtyUnit('ml');
         setImages([]);
         setShortDescription('');
+        setAttributes([]);
+        setVariants([]);
         setAddStatus('active');
         showToast('Product added successfully!', 'success');
         loadProducts();
@@ -1283,22 +1437,38 @@ export default function ProductsPage() {
                   onChange={(e) => setShortDescription(e.target.value)}
                 />
               </Grid>
+              <Grid item xs={12}>
+                <ProductVariantsEditor
+                  baseSku={sku || generateAutoSku(brand, name, seller?.subcategoryName || seller?.categoryName, skuSuffix)}
+                  attributes={attributes}
+                  onAttributesChange={setAttributes}
+                  variants={variants}
+                  onVariantsChange={setVariants}
+                  productImages={images}
+                  uploadEndpoint="/seller/products/upload-images"
+                />
+              </Grid>
             </Grid>
           </Box>
         </DialogContent>
-        <DialogActions sx={{ p: 2.5, borderTop: '1px solid #E2E8F0' }}>
-          <Button onClick={() => setOpenAddModal(false)} color="inherit">
-            Cancel
+        <DialogActions sx={{ p: 2.5, borderTop: '1px solid #E2E8F0', justifyContent: 'space-between' }}>
+          <Button variant="outlined" startIcon={<VisibilityIcon />} onClick={() => openSellerPreview('create')} sx={{ fontWeight: 700 }}>
+            Preview
           </Button>
-          <Button
-            onClick={handleCreateProduct}
-            variant="contained"
-            disabled={isSubmitting}
-            startIcon={isSubmitting ? <CircularProgress size={18} color="inherit" /> : <AddIcon />}
-            sx={{ fontWeight: 700, bgcolor: '#FF7900', '&:hover': { bgcolor: '#E85D04' } }}
-          >
-            {isSubmitting ? 'Creating Product...' : addStatus === 'active' ? 'Publish to Catalog' : 'Save as Inactive'}
-          </Button>
+          <Stack direction="row" spacing={1.5}>
+            <Button onClick={() => setOpenAddModal(false)} color="inherit">
+              Cancel
+            </Button>
+            <Button
+              onClick={handleCreateProduct}
+              variant="contained"
+              disabled={isSubmitting}
+              startIcon={isSubmitting ? <CircularProgress size={18} color="inherit" /> : <AddIcon />}
+              sx={{ fontWeight: 700, bgcolor: '#FF7900', '&:hover': { bgcolor: '#E85D04' } }}
+            >
+              {isSubmitting ? 'Creating Product...' : addStatus === 'active' ? 'Publish to Catalog' : 'Save as Inactive'}
+            </Button>
+          </Stack>
         </DialogActions>
       </Dialog>
 
@@ -1477,24 +1647,46 @@ export default function ProductsPage() {
                   onChange={(e) => setEditShortDescription(e.target.value)}
                 />
               </Grid>
+              <Grid item xs={12}>
+                <ProductVariantsEditor
+                  baseSku={editingProduct?.sku || 'PRD'}
+                  attributes={editAttributes}
+                  onAttributesChange={setEditAttributes}
+                  variants={editVariants}
+                  onVariantsChange={setEditVariants}
+                  productImages={editImages}
+                  uploadEndpoint="/seller/products/upload-images"
+                />
+              </Grid>
             </Grid>
           </Box>
         </DialogContent>
-        <DialogActions sx={{ p: 2.5, borderTop: '1px solid #E2E8F0' }}>
-          <Button onClick={() => setOpenEditModal(false)} color="inherit">
-            Cancel
+        <DialogActions sx={{ p: 2.5, borderTop: '1px solid #E2E8F0', justifyContent: 'space-between' }}>
+          <Button variant="outlined" startIcon={<VisibilityIcon />} onClick={() => openSellerPreview('edit')} sx={{ fontWeight: 700 }}>
+            Preview
           </Button>
-          <Button
-            onClick={handleSaveEdit}
-            variant="contained"
-            disabled={isUpdating}
-            startIcon={isUpdating ? <CircularProgress size={18} color="inherit" /> : null}
-            sx={{ fontWeight: 700, bgcolor: '#FF7900', '&:hover': { bgcolor: '#E85D04' } }}
-          >
-            {isUpdating ? 'Saving Changes...' : 'Save Product Changes'}
-          </Button>
+          <Stack direction="row" spacing={1.5}>
+            <Button onClick={() => setOpenEditModal(false)} color="inherit">
+              Cancel
+            </Button>
+            <Button
+              onClick={handleSaveEdit}
+              variant="contained"
+              disabled={isUpdating}
+              startIcon={isUpdating ? <CircularProgress size={18} color="inherit" /> : null}
+              sx={{ fontWeight: 700, bgcolor: '#FF7900', '&:hover': { bgcolor: '#E85D04' } }}
+            >
+              {isUpdating ? 'Saving Changes...' : 'Save Product Changes'}
+            </Button>
+          </Stack>
         </DialogActions>
       </Dialog>
+
+      <ProductPreviewDialog
+        open={Boolean(previewData)}
+        onClose={() => setPreviewData(null)}
+        product={previewData}
+      />
 
       {/* Snackbar notification */}
       <Snackbar

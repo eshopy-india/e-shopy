@@ -303,6 +303,18 @@ export function useGeolocationSync(
 
   const hasFreshCoords = isFreshGeoPoint(coords);
 
+  // Periodic 90s heartbeat while online so stationary riders don't get swept offline
+  useEffect(() => {
+    if (!isAuthenticated || partner?.availabilityStatus !== 'online') return;
+    const interval = window.setInterval(() => {
+      const pt = coordsRef.current;
+      void api
+        .post('/delivery/me/heartbeat', pt ? { lat: pt.lat, lng: pt.lng } : {})
+        .catch(() => undefined);
+    }, 90_000);
+    return () => window.clearInterval(interval);
+  }, [isAuthenticated, partner?.availabilityStatus]);
+
   return {
     coords,
     gpsStatus,

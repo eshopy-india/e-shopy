@@ -22,6 +22,11 @@ import {
   mergeCarrierRates,
 } from '../domain/carrier-lifecycle.js';
 import { geocodeStopLocation, isBroadCountryCentroid } from '../utils/geocode.js';
+import {
+  GPS_FRESH_MAX_AGE_MS,
+  isOnlinePartnerStale,
+  rankNearestEligiblePartners,
+} from './dispatch-engine.service.js';
 import { createLogger } from '@ornate/logger';
 
 const log = createLogger('carrier-dispatch');
@@ -47,9 +52,6 @@ export interface CarrierPartnerDoc {
   lastActiveAt?: Date | string;
 }
 
-const GPS_FRESH_MAX_AGE_MS = 60 * 60 * 1000;
-const STALE_ONLINE_MAX_AGE_MS = Number(process.env.DELIVERY_STALE_ONLINE_MS ?? 15 * 60 * 1000);
-
 export function getAuthDbForCarrier() {
   const conn = mongoose.connection as unknown as {
     getClient?: () => { db: (name: string) => mongoose.mongo.Db };
@@ -74,21 +76,6 @@ function parseIsoOrDateMs(val?: Date | string | null): number {
   return val instanceof Date ? val.getTime() : Date.parse(String(val));
 }
 
-function isOnlinePartnerStale(
-  partner: Pick<CarrierPartnerDoc, 'availabilityStatus' | 'lastActiveAt' | 'currentLocation'>,
-  nowMs = Date.now(),
-): boolean {
-  if (partner.availabilityStatus !== 'online') return false;
-  const lastActiveMs = parseIsoOrDateMs(partner.lastActiveAt);
-  const lastGpsMs = parseIsoOrDateMs(partner.currentLocation?.updatedAt);
-  const latestMs = Math.max(
-    Number.isFinite(lastActiveMs) ? lastActiveMs : -Infinity,
-    Number.isFinite(lastGpsMs) ? lastGpsMs : -Infinity,
-  );
-  if (!Number.isFinite(latestMs)) return true;
-  return nowMs - latestMs > STALE_ONLINE_MAX_AGE_MS;
-}
-
 function isPartnerGpsFresh(partner: CarrierPartnerDoc): boolean {
   if (
     typeof partner.currentLocation?.lat !== 'number' ||
@@ -96,7 +83,7 @@ function isPartnerGpsFresh(partner: CarrierPartnerDoc): boolean {
   ) {
     return false;
   }
-  const ts = partner.currentLocation.updatedAt ? Date.parse(partner.currentLocation.updatedAt) : NaN;
+  const ts = parseIsoOrDateMs(partner.currentLocation.updatedAt);
   if (Number.isNaN(ts)) return true;
   return Date.now() - ts <= GPS_FRESH_MAX_AGE_MS;
 }
@@ -140,6 +127,7 @@ export async function fetchEligibleCarrierPartners(options: {
   pickupLocation: DeliveryStopLocation;
   maxRadiusKm?: number;
   declinedPartnerIds?: Set<string>;
+  timedOutAtByPartnerId?: Map<string, number>;
 }) {
   const authDb = getAuthDbForCarrier();
   const [rawPartners, activeAssignments, settings] = await Promise.all([
@@ -204,54 +192,16 @@ export async function fetchEligibleCarrierPartners(options: {
       .catch(() => undefined);
   }
 
-  const maxMeters = (options.maxRadiusKm || settings.maxAutoAssignRadiusKm || 25) * 1000;
-  const vehicleSet = new Set(options.matchedPartnerVehicles);
-
-  const candidates = rawPartners
-    .filter((p) => {
-      if (p.kycStatus !== 'verified') return false;
-      if (p.vehicleType && !vehicleSet.has(p.vehicleType)) return false;
-      if (!p.vehicleType && !vehicleSet.has('bike')) return false;
-      return true;
-    })
-    .map((p) => {
-      const distMeters = calculateHaversineMeters(
-        p.currentLocation?.lat,
-        p.currentLocation?.lng,
-        options.pickupLocation.lat,
-        options.pickupLocation.lng,
-      );
-      const distanceKm =
-        typeof distMeters === 'number' ? Number((distMeters / 1000).toFixed(2)) : undefined;
-      const isOnline = p.availabilityStatus === 'online';
-      const isBusy = busyByPartnerId.has(p.partnerId);
-      const isDeclined = Boolean(options.declinedPartnerIds?.has(p.partnerId));
-      const withinRadius =
-        typeof options.pickupLocation.lat !== 'number' ||
-        (typeof distMeters === 'number' && distMeters <= maxMeters);
-
-      return {
-        partner: p,
-        distanceMeters: distMeters,
-        distanceKm,
-        isFresh: isPartnerGpsFresh(p),
-        isOnline,
-        isBusy,
-        busyOrderNumber: busyByPartnerId.get(p.partnerId) || null,
-        isDeclined,
-        withinRadius,
-      };
-    });
-
-  candidates.sort((a, b) => {
-    const aReady = a.isOnline && !a.isBusy && !a.isDeclined && a.withinRadius;
-    const bReady = b.isOnline && !b.isBusy && !b.isDeclined && b.withinRadius;
-    if (aReady !== bReady) return aReady ? -1 : 1;
-    if (a.isFresh !== b.isFresh) return a.isFresh ? -1 : 1;
-    const distA = a.distanceMeters ?? Number.MAX_SAFE_INTEGER;
-    const distB = b.distanceMeters ?? Number.MAX_SAFE_INTEGER;
-    if (distA !== distB) return distA - distB;
-    return Number(b.partner.rating ?? 5) - Number(a.partner.rating ?? 5);
+  const candidates = rankNearestEligiblePartners({
+    partners: rawPartners,
+    busyByPartnerId,
+    declinedPartnerIds: options.declinedPartnerIds,
+    timedOutAtByPartnerId: options.timedOutAtByPartnerId,
+    pickupLocation: options.pickupLocation,
+    maxRadiusKm: options.maxRadiusKm || settings.maxAutoAssignRadiusKm || 25,
+    allowedVehicles: options.matchedPartnerVehicles,
+    requireMatchingVehicle: true,
+    nowMs,
   });
 
   return { candidates, busyByPartnerId, settings };
@@ -311,10 +261,12 @@ export async function createAssignmentForCarrierOrder(params: {
   ) {
     pickupLocation.lat = undefined;
     pickupLocation.lng = undefined;
-    const geo = await geocodeStopLocation(pickupLocation, { timeoutMs: 1000, maxQueries: 3 });
+    const geo = await geocodeStopLocation(pickupLocation, { timeoutMs: 1400, maxQueries: 3 });
     if (geo) {
       pickupLocation.lat = geo.lat;
       pickupLocation.lng = geo.lng;
+      carrierOrder.pickupLocation = { ...carrierOrder.pickupLocation, lat: geo.lat, lng: geo.lng };
+      carrierOrder.markModified('pickupLocation');
     }
   }
   if (
@@ -324,10 +276,12 @@ export async function createAssignmentForCarrierOrder(params: {
   ) {
     dropLocation.lat = undefined;
     dropLocation.lng = undefined;
-    const geo = await geocodeStopLocation(dropLocation, { timeoutMs: 1000, maxQueries: 3 });
+    const geo = await geocodeStopLocation(dropLocation, { timeoutMs: 1400, maxQueries: 3 });
     if (geo) {
       dropLocation.lat = geo.lat;
       dropLocation.lng = geo.lng;
+      carrierOrder.dropLocation = { ...carrierOrder.dropLocation, lat: geo.lat, lng: geo.lng };
+      carrierOrder.markModified('dropLocation');
     }
   }
 
@@ -453,7 +407,7 @@ export async function tryAutoAssignCarrierOrder(
   }
 
   const orderIdStr = String(carrierOrder._id);
-  const [existingActive, pastDeclines] = await Promise.all([
+  const [existingActive, pastCancels] = await Promise.all([
     DeliveryAssignment.findOne({
       orderId: orderIdStr,
       status: { $in: [...ACTIVE_DELIVERY_STATUSES] },
@@ -465,7 +419,7 @@ export async function tryAutoAssignCarrierOrder(
       status: 'cancelled',
       failureReason: { $not: /admin|customer/i },
     })
-      .select('partnerId')
+      .select('partnerId failureReason cancelledAt updatedAt')
       .lean(),
   ]);
 
@@ -473,21 +427,46 @@ export async function tryAutoAssignCarrierOrder(
     return { assigned: false, reason: 'ALREADY_ASSIGNED' };
   }
 
-  const declinedSet = new Set(pastDeclines.map((d) => d.partnerId).filter(Boolean));
+  const declinedSet = new Set<string>();
+  const timedOutAtByPartnerId = new Map<string, number>();
+  for (const row of pastCancels) {
+    if (!row.partnerId) continue;
+    if (row.failureReason === 'OFFER_TIMED_OUT') {
+      const ts = row.cancelledAt instanceof Date
+        ? row.cancelledAt.getTime()
+        : row.updatedAt instanceof Date
+          ? row.updatedAt.getTime()
+          : Date.now();
+      const prev = timedOutAtByPartnerId.get(row.partnerId) ?? 0;
+      if (ts > prev) timedOutAtByPartnerId.set(row.partnerId, ts);
+    } else {
+      declinedSet.add(row.partnerId);
+    }
+  }
+
+  // Ensure pickup coords are geocoded before distance comparison if absent
+  if (
+    typeof carrierOrder.pickupLocation?.lat !== 'number' ||
+    typeof carrierOrder.pickupLocation?.lng !== 'number' ||
+    isBroadCountryCentroid(carrierOrder.pickupLocation?.lat, carrierOrder.pickupLocation?.lng)
+  ) {
+    const geo = await geocodeStopLocation(carrierOrder.pickupLocation || {}, { timeoutMs: 1200, maxQueries: 3 });
+    if (geo) {
+      carrierOrder.pickupLocation.lat = geo.lat;
+      carrierOrder.pickupLocation.lng = geo.lng;
+      carrierOrder.markModified('pickupLocation');
+    }
+  }
+
   const { candidates } = await fetchEligibleCarrierPartners({
     matchedPartnerVehicles: carrierOrder.matchedPartnerVehicles,
     pickupLocation: carrierOrder.pickupLocation,
     declinedPartnerIds: declinedSet,
+    timedOutAtByPartnerId,
   });
 
   const readyCandidates = candidates.filter(
-    (c) =>
-      c.isOnline &&
-      !c.isBusy &&
-      !options.busyPartnerIds?.has(c.partner.partnerId) &&
-      !c.isDeclined &&
-      c.withinRadius &&
-      typeof c.distanceMeters === 'number',
+    (c) => c.eligibleForAutoAssign && !options.busyPartnerIds?.has(c.partner.partnerId),
   );
 
   if (readyCandidates.length === 0) {

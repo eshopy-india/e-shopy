@@ -5,6 +5,10 @@ export const queryClient = new QueryClient({
     queries: {
       refetchOnWindowFocus: false,
       retry: 1,
+      throwOnError: false,
+    },
+    mutations: {
+      retry: false,
     },
   },
 });

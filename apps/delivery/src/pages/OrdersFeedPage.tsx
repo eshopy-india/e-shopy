@@ -46,11 +46,11 @@ import {
 
 const STATUS_DISPLAY: Record<DeliveryAssignmentStatus, string> = {
   assigned: 'New Assignment — Accept or Decline',
-  accepted: 'Head to Pickup Store',
-  arrived_pickup: 'Arrived at Store — Confirm Pickup',
+  accepted: 'Head to Pickup Location',
+  arrived_pickup: 'Arrived at Pickup — Confirm Handover',
   picked_up: 'Picked Up — Ready for Delivery',
-  in_transit: 'On the Way to Customer',
-  arrived_customer: 'At Customer Door — Verify OTP',
+  in_transit: 'On the Way to Drop',
+  arrived_customer: 'At Drop Location — Verify OTP',
   delivered: 'Delivered',
   failed: 'Delivery Issue Reported',
   cancelled: 'Cancelled',
@@ -322,7 +322,7 @@ export default function OrdersFeedPage() {
 
                 <Box sx={{ mb: 1 }}>
                   <Typography variant="caption" sx={{ fontWeight: 700, fontSize: '0.66rem', color: '#C2410C', display: 'block' }}>
-                    PICKUP FROM STORE
+                    {task.taskType === 'carrier' ? 'PICKUP FROM SENDER' : 'PICKUP FROM STORE'}
                   </Typography>
                   <Typography sx={{ fontWeight: 800, fontSize: '0.94rem', color: '#0F172A', lineHeight: 1.25 }}>
                     {task.pickupLocation.name}
@@ -371,7 +371,9 @@ export default function OrdersFeedPage() {
                         Destination: {formatDestinationZone(task.dropLocation, task.dropAreaLabel)}
                       </Typography>
                       <Typography variant="caption" sx={{ fontSize: '0.7rem', color: '#64748B' }}>
-                        Customer address unlocks after pickup
+                        {task.taskType === 'carrier'
+                          ? 'Receiver address unlocks after pickup'
+                          : 'Customer address unlocks after pickup'}
                       </Typography>
                     </Box>
                   </Box>

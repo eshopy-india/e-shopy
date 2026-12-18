@@ -20,6 +20,36 @@ function generateSlug(name: string, sku: string): string {
   return `${slugify(name, { lower: true, strict: true })}-${sku.toLowerCase()}`;
 }
 
+function normalizeVariants(rawVariants: unknown): Array<Record<string, any>> {
+  if (!Array.isArray(rawVariants)) return [];
+  return rawVariants.map((v: any) => ({
+    id: typeof v?.id === 'string' && v.id.trim() ? v.id.trim() : uuidv4(),
+    sku: String(v?.sku ?? '').trim().toUpperCase(),
+    attributes: Array.isArray(v?.attributes)
+      ? v.attributes
+          .filter((a: any) => a && typeof a.key === 'string' && a.key.trim())
+          .map((a: any) => ({ key: String(a.key).trim(), value: String(a.value ?? '').trim() }))
+      : [],
+    specifications: Array.isArray(v?.specifications)
+      ? v.specifications
+          .filter((s: any) => s && typeof s.key === 'string' && s.key.trim())
+          .map((s: any) => ({ key: String(s.key).trim(), value: String(s.value ?? '').trim() }))
+      : [],
+    stock: Math.max(0, Number(v?.stock ?? 0) || 0),
+    mrpOverride: v?.mrpOverride !== undefined && v?.mrpOverride !== null ? Number(v.mrpOverride) : null,
+    sellingPriceOverride:
+      v?.sellingPriceOverride !== undefined && v?.sellingPriceOverride !== null ? Number(v.sellingPriceOverride) : null,
+    images: Array.isArray(v?.images) ? v.images.filter((u: unknown) => typeof u === 'string' && u.trim()) : [],
+  }));
+}
+
+function resolveProductStock(fallbackStock: unknown, variants: Array<Record<string, any>>): number {
+  if (variants.length > 0) {
+    return variants.reduce((sum, v) => sum + (Number(v.stock) || 0), 0);
+  }
+  return Math.max(0, Number(fallbackStock ?? 0) || 0);
+}
+
 function generateAutoSku(brand?: string, name?: string, categoryHint?: string): string {
   const prefixSource = (brand || categoryHint || name || 'PRD').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
   const prefix = (prefixSource.slice(0, 3) || 'PRD').padEnd(3, 'X');
@@ -381,7 +411,8 @@ export async function createProduct(req: Request, res: Response, next: NextFunct
     });
 
     // Allocate stock to an active seller in this subcategory up to seller capacity limit
-    const incomingStock = stock ?? 0;
+    const normalizedVariants = normalizeVariants(variants);
+    const incomingStock = resolveProductStock(stock, normalizedVariants);
     const allocation = await allocateStockForProduct({
       subcategoryId: resolvedCat.subcategoryId ?? null,
       categoryId: resolvedCat.categoryId ?? null,
@@ -408,7 +439,7 @@ export async function createProduct(req: Request, res: Response, next: NextFunct
       isPublished: isPublished ?? true,
       isFeatured: Boolean(isFeatured),
       attributes: attributes ?? [],
-      variants: (variants ?? []).map((v: Record<string, unknown>) => ({ ...v, id: uuidv4() })),
+      variants: normalizedVariants,
       seoTitle, seoDescription, taxClass,
       netQuantity: netQuantity ? String(netQuantity).trim() : undefined,
       weight, dimensions,
@@ -496,6 +527,15 @@ export async function updateProduct(req: Request, res: Response, next: NextFunct
         product.sku = nextSku;
       }
       delete updates.sku;
+    }
+
+    if (Array.isArray(updates.variants)) {
+      const normalizedVariants = normalizeVariants(updates.variants);
+      product.variants = normalizedVariants as any;
+      if (normalizedVariants.length > 0) {
+        updates.stock = resolveProductStock(updates.stock ?? product.stock, normalizedVariants);
+      }
+      delete updates.variants;
     }
 
     // Update other fields
@@ -941,7 +981,8 @@ export async function sellerCreateProduct(req: Request, res: Response, next: Nex
       }
     }
 
-    const incomingStock = stock ?? 0;
+    const normalizedVariants = normalizeVariants(variants);
+    const incomingStock = resolveProductStock(stock, normalizedVariants);
     const allocation = await allocateStockForProduct({
       requestedSellerId: sellerId,
       subcategoryId: targetSubcatId,
@@ -971,7 +1012,7 @@ export async function sellerCreateProduct(req: Request, res: Response, next: Nex
       status: status ?? 'active',
       isPublished: typeof isPublished === 'boolean' ? isPublished : true,
       attributes: attributes ?? [],
-      variants: (variants ?? []).map((v: Record<string, unknown>) => ({ ...v, id: uuidv4() })),
+      variants: normalizedVariants,
       seoTitle,
       seoDescription,
       taxClass,
@@ -1029,14 +1070,25 @@ export async function sellerUpdateProduct(req: Request, res: Response, next: Nex
       return;
     }
 
-    const { name, brand, shortDescription, longDescription, pricing, stock, lowStockThreshold, status, isPublished, netQuantity, images } = req.body;
+    const { name, brand, shortDescription, longDescription, pricing, stock, lowStockThreshold, status, isPublished, netQuantity, images, attributes, variants } = req.body;
 
     if (name) product.name = name;
     if (brand !== undefined) product.brand = brand;
     if (shortDescription !== undefined) product.shortDescription = shortDescription;
     if (longDescription !== undefined) product.longDescription = longDescription;
     if (netQuantity !== undefined) product.netQuantity = netQuantity ? String(netQuantity).trim() : undefined;
-    if (stock !== undefined) product.stock = Number(stock);
+    if (Array.isArray(attributes)) product.attributes = attributes;
+    if (Array.isArray(variants)) {
+      const normalizedVariants = normalizeVariants(variants);
+      product.variants = normalizedVariants as any;
+      if (normalizedVariants.length > 0) {
+        product.stock = resolveProductStock(stock ?? product.stock, normalizedVariants);
+      } else if (stock !== undefined) {
+        product.stock = Number(stock);
+      }
+    } else if (stock !== undefined) {
+      product.stock = Number(stock);
+    }
     if (lowStockThreshold !== undefined) product.lowStockThreshold = Number(lowStockThreshold);
     if (status) {
       product.status = status;

@@ -32,6 +32,13 @@ import {
   validateStopGeofence,
 } from '../domain/delivery-lifecycle.js';
 import { geocodeStopLocation, isBroadCountryCentroid } from '../utils/geocode.js';
+import {
+  OFFER_TIMEOUT_MS,
+  createThrottledDispatchSweeper,
+  isOnlinePartnerStale,
+  isPartnerGpsFresh,
+  rankNearestEligiblePartners,
+} from '../services/dispatch-engine.service.js';
 import { buildDateRangeCondition } from '../utils/date-filter.js';
 import { canTransitionOrder } from '../domain/order-lifecycle.js';
 import { distributeOrderCommissions } from '../utils/commission.js';
@@ -329,10 +336,21 @@ async function resolvePickupLocationForOrder(
   };
 
   if (options.geocode && (typeof stop.lat !== 'number' || typeof stop.lng !== 'number')) {
-    const resolved = await geocodeStopLocation(stop, { timeoutMs: options.geocodeTimeoutMs ?? 700, maxQueries: 2 });
+    const resolved = await geocodeStopLocation(stop, { timeoutMs: options.geocodeTimeoutMs ?? 1200, maxQueries: 3 });
     if (resolved) {
       stop.lat = resolved.lat;
       stop.lng = resolved.lng;
+      // Persist resolved coords back to stores collection so future dispatch is instant & reliable
+      if (sellerDoc?._id) {
+        const authDb = getAuthDb();
+        authDb
+          .collection('stores')
+          .updateOne(
+            { _id: sellerDoc._id },
+            { $set: { 'location.lat': resolved.lat, 'location.lng': resolved.lng } },
+          )
+          .catch(() => undefined);
+      }
     }
   }
 
@@ -357,7 +375,7 @@ async function buildDropLocationForOrder(
   };
 
   if (options.geocode && (typeof stop.lat !== 'number' || typeof stop.lng !== 'number')) {
-    const resolved = await geocodeStopLocation(stop, { timeoutMs: options.geocodeTimeoutMs ?? 700, maxQueries: 2 });
+    const resolved = await geocodeStopLocation(stop, { timeoutMs: options.geocodeTimeoutMs ?? 1200, maxQueries: 3 });
     if (resolved) {
       stop.lat = resolved.lat;
       stop.lng = resolved.lng;
@@ -688,37 +706,7 @@ export async function createAssignmentForOrder(params: {
   return assignment;
 }
 
-const GPS_FRESH_MAX_AGE_MS = 60 * 60 * 1000;
-const STALE_ONLINE_MAX_AGE_MS = Number(process.env.DELIVERY_STALE_ONLINE_MS ?? 15 * 60 * 1000);
-
-function parseIsoOrDateMs(val?: Date | string | null): number {
-  if (!val) return NaN;
-  return val instanceof Date ? val.getTime() : Date.parse(String(val));
-}
-
-export function isOnlinePartnerStale(
-  partner: Pick<PartnerDoc, 'availabilityStatus' | 'lastActiveAt' | 'currentLocation'>,
-  nowMs = Date.now(),
-): boolean {
-  if (partner.availabilityStatus !== 'online') return false;
-  const lastActiveMs = parseIsoOrDateMs(partner.lastActiveAt);
-  const lastGpsMs = parseIsoOrDateMs(partner.currentLocation?.updatedAt);
-  const latestMs = Math.max(
-    Number.isFinite(lastActiveMs) ? lastActiveMs : -Infinity,
-    Number.isFinite(lastGpsMs) ? lastGpsMs : -Infinity,
-  );
-  if (!Number.isFinite(latestMs)) return true;
-  return nowMs - latestMs > STALE_ONLINE_MAX_AGE_MS;
-}
-
-function isPartnerGpsFresh(partner: PartnerDoc): boolean {
-  if (typeof partner.currentLocation?.lat !== 'number' || typeof partner.currentLocation?.lng !== 'number') {
-    return false;
-  }
-  const ts = partner.currentLocation.updatedAt ? Date.parse(partner.currentLocation.updatedAt) : NaN;
-  if (Number.isNaN(ts)) return true; // Keep coords usable if timestamp omitted on legacy docs
-  return Date.now() - ts <= GPS_FRESH_MAX_AGE_MS;
-}
+export { isOnlinePartnerStale };
 
 export function isOrderEligibleForRiderDispatch(order: Pick<IOrder, 'fulfilmentStatus' | 'sellerAcceptanceStatus' | 'shadowfaxDetails' | 'paymentStatus' | 'paymentMethod' | 'pricing'>): boolean {
   if (['cancelled', 'delivered', 'returned'].includes(order.fulfilmentStatus)) return false;
@@ -809,7 +797,7 @@ export async function tryAutoAssignOrder(
   }
 
   const orderIdStr = String(order._id);
-  const [existingActive, pastDeclines] = await Promise.all([
+  const [existingActive, pastCancels] = await Promise.all([
     DeliveryAssignment.findOne({
       orderId: orderIdStr,
       status: { $in: [...ACTIVE_DELIVERY_STATUSES] },
@@ -821,7 +809,7 @@ export async function tryAutoAssignOrder(
       status: 'cancelled',
       failureReason: { $not: /admin|seller|customer/i },
     })
-      .select('partnerId')
+      .select('partnerId failureReason cancelledAt updatedAt')
       .lean(),
   ]);
 
@@ -829,46 +817,45 @@ export async function tryAutoAssignOrder(
     return { assigned: false, reason: 'ALREADY_ASSIGNED' };
   }
 
-  const declinedSet = new Set(pastDeclines.map((d) => d.partnerId).filter(Boolean));
-  const pickupLocation = await resolvePickupLocationForOrder(order, { geocode: true, geocodeTimeoutMs: 700 });
-  const { rawPartners, busyByPartnerId } = await fetchActivePartnersAndBusyMap();
-
-  const maxMeters = (settings.maxAutoAssignRadiusKm || 25) * 1000;
-  const candidates: Array<{ partner: PartnerDoc; distanceMeters: number; isFresh: boolean }> = [];
-
-  for (const p of rawPartners) {
-    if (p.kycStatus !== 'verified') continue;
-    if (p.availabilityStatus !== 'online') continue;
-    if (busyByPartnerId.has(p.partnerId) || options.busyPartnerIds?.has(p.partnerId)) continue;
-    if (declinedSet.has(p.partnerId)) continue;
-
-    const distMeters = calculateHaversineMeters(
-      p.currentLocation?.lat,
-      p.currentLocation?.lng,
-      pickupLocation.lat,
-      pickupLocation.lng,
-    );
-    if (typeof distMeters !== 'number') continue;
-    if (typeof pickupLocation.lat === 'number' && distMeters > maxMeters) continue;
-
-    candidates.push({
-      partner: p,
-      distanceMeters: distMeters,
-      isFresh: isPartnerGpsFresh(p),
-    });
+  const declinedSet = new Set<string>();
+  const timedOutAtByPartnerId = new Map<string, number>();
+  for (const d of pastCancels) {
+    if (!d.partnerId) continue;
+    if (d.failureReason === 'OFFER_TIMED_OUT') {
+      const ts = d.cancelledAt instanceof Date
+        ? d.cancelledAt.getTime()
+        : d.updatedAt instanceof Date
+          ? d.updatedAt.getTime()
+          : Date.now();
+      const prev = timedOutAtByPartnerId.get(d.partnerId) ?? 0;
+      if (ts > prev) timedOutAtByPartnerId.set(d.partnerId, ts);
+    } else {
+      declinedSet.add(d.partnerId);
+    }
   }
 
-  if (candidates.length === 0) {
+  const pickupLocation = await resolvePickupLocationForOrder(order, { geocode: true, geocodeTimeoutMs: 1200 });
+  const { rawPartners, busyByPartnerId } = await fetchActivePartnersAndBusyMap();
+
+  const ranked = rankNearestEligiblePartners({
+    partners: rawPartners,
+    busyByPartnerId,
+    declinedPartnerIds: declinedSet,
+    timedOutAtByPartnerId,
+    pickupLocation,
+    maxRadiusKm: settings.maxAutoAssignRadiusKm || 25,
+    requireMatchingVehicle: false,
+  });
+
+  const readyCandidates = ranked.filter(
+    (c) => c.eligibleForAutoAssign && !options.busyPartnerIds?.has(c.partner.partnerId),
+  );
+
+  if (readyCandidates.length === 0) {
     return { assigned: false, reason: 'NO_ONLINE_RIDERS_AVAILABLE' };
   }
 
-  candidates.sort((a, b) => {
-    if (a.isFresh !== b.isFresh) return a.isFresh ? -1 : 1;
-    if (a.distanceMeters !== b.distanceMeters) return a.distanceMeters - b.distanceMeters;
-    return Number(b.partner.rating ?? 5) - Number(a.partner.rating ?? 5);
-  });
-
-  for (const candidate of candidates) {
+  for (const candidate of readyCandidates) {
     try {
       const assignment = await createAssignmentForOrder({
         order,
@@ -892,6 +879,153 @@ export async function tryAutoAssignOrder(
   }
 
   return { assigned: false, reason: 'NO_ONLINE_RIDERS_AVAILABLE' };
+}
+
+/**
+ * Expires unaccepted ('assigned') offers after OFFER_TIMEOUT_MS, unlocks the order/carrier booking,
+ * restores the rider's online state, and sweeps all waiting paid/COD orders & Carrier bookings to
+ * the nearest eligible rider.
+ */
+async function expireTimedOutOffersAndCascade(): Promise<void> {
+  const cutoff = new Date(Date.now() - OFFER_TIMEOUT_MS);
+  const expiredCandidates = await DeliveryAssignment.find({
+    status: 'assigned',
+    assignedAt: { $lt: cutoff },
+  })
+    .limit(30)
+    .lean();
+
+  for (const item of expiredCandidates) {
+    const now = new Date();
+    const expired = await DeliveryAssignment.findOneAndUpdate(
+      { _id: item._id, status: 'assigned' },
+      {
+        $set: {
+          status: 'cancelled',
+          cancelledAt: now,
+          failureReason: 'OFFER_TIMED_OUT',
+        },
+        $push: {
+          trackingHistory: {
+            status: 'cancelled',
+            note: `Offer timed out after ${Math.round(OFFER_TIMEOUT_MS / 1000)}s without acceptance — cascading to next nearest rider`,
+            changedBy: 'Dispatch Engine',
+            timestamp: now.toISOString(),
+          },
+        },
+      },
+      { new: true },
+    );
+    if (!expired) continue;
+
+    await syncPartnerAvailabilityAfterTaskEnd(expired.partnerId, expired.partnerMongoId);
+
+    if (expired.taskType === 'carrier') {
+      const carrierOrder = await CarrierOrder.findOne(getCarrierOrderQuery(expired.orderId));
+      if (carrierOrder && carrierOrder.status === 'rider_assigned') {
+        carrierOrder.status = 'searching_rider';
+        carrierOrder.deliveryDetails = undefined;
+        carrierOrder.statusHistory.push({
+          status: 'searching_rider',
+          changedBy: 'Dispatch Engine',
+          changedAt: now.toISOString(),
+          note: `Previous rider (${expired.partnerId}) did not respond in time. Re-matching nearest rider.`,
+        });
+        await carrierOrder.save();
+        await tryAutoAssignCarrierOrder(carrierOrder, {
+          actorLabel: 'Carrier Auto-Assign (Offer Timeout Cascade)',
+        }).catch(() => undefined);
+      }
+    } else {
+      const order = await Order.findOne(getOrderQuery(expired.orderId));
+      if (order) {
+        order.deliveryDetails = undefined;
+        order.trackingNumber = undefined;
+        order.shippingProvider = undefined;
+        order.statusHistory.push({
+          status: order.fulfilmentStatus,
+          changedBy: 'Dispatch Engine',
+          changedAt: now.toISOString(),
+          note: `Offer to ${expired.partnerId} timed out. Re-matching nearest rider.`,
+        });
+        await order.save();
+        await tryAutoAssignOrder(order, {
+          actorLabel: 'Auto-Assign (Offer Timeout Cascade)',
+        }).catch(() => undefined);
+      }
+    }
+  }
+}
+
+async function runDispatchSweepInternal(): Promise<void> {
+  await expireTimedOutOffersAndCascade();
+
+  const busyPartnerIds = new Set<string>();
+  const activeAssignments = await DeliveryAssignment.find({
+    status: { $in: [...ACTIVE_DELIVERY_STATUSES] },
+  })
+    .select('orderId partnerId')
+    .lean();
+
+  const busyOrderIds = activeAssignments
+    .map((a) => a.orderId)
+    .filter((id) => mongoose.Types.ObjectId.isValid(id))
+    .map((id) => new mongoose.Types.ObjectId(id));
+  for (const a of activeAssignments) {
+    if (a.partnerId) busyPartnerIds.add(a.partnerId);
+  }
+
+  // 1. Auto-assign waiting paid Carrier orders
+  const pendingCarrier = await CarrierOrder.find({
+    paymentStatus: 'paid',
+    status: 'searching_rider',
+  })
+    .sort({ createdAt: 1 })
+    .limit(20);
+  for (const cOrder of pendingCarrier) {
+    await tryAutoAssignCarrierOrder(cOrder, {
+      actorLabel: 'Carrier Dispatch Sweeper',
+      busyPartnerIds,
+    }).catch(() => undefined);
+  }
+
+  // 2. Auto-assign waiting E-commerce orders (respecting settings.autoAssignEnabled)
+  const settings = await getDeliverySettings();
+  if (settings.autoAssignEnabled) {
+    const waitingOrders = await Order.find({
+      _id: { $nin: busyOrderIds },
+      fulfilmentStatus: { $nin: ['cancelled', 'delivered', 'returned'] },
+      sellerAcceptanceStatus: { $ne: 'rejected' },
+      'shadowfaxDetails.awbNumber': { $exists: false },
+    })
+      .sort({ createdAt: 1 })
+      .limit(20);
+
+    for (const order of waitingOrders) {
+      await tryAutoAssignOrder(order, {
+        actorLabel: 'Order Dispatch Sweeper',
+        busyPartnerIds,
+      }).catch(() => undefined);
+    }
+  }
+}
+
+export const triggerThrottledDispatchSweep = createThrottledDispatchSweeper(
+  runDispatchSweepInternal,
+  15_000,
+);
+
+export async function sweepDispatchQueue(
+  _req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    await triggerThrottledDispatchSweep({ force: true });
+    res.json({ success: true, message: 'Dispatch sweep executed.' });
+  } catch (err) {
+    next(err);
+  }
 }
 
 export async function cancelActiveAssignmentForOrder(
@@ -988,6 +1122,11 @@ export async function listMyAssignments(
     if (!partner) return;
 
     const scope = String(req.query.scope || 'active');
+    if (scope === 'active' && partner.availabilityStatus === 'online') {
+      // Run throttled offer-timeout & waiting-order sweep seamlessly even in serverless runtimes
+      await triggerThrottledDispatchSweep().catch(() => undefined);
+    }
+
     const filter: Record<string, unknown> = {
       partnerId: partner.partnerId,
       status:
@@ -1488,6 +1627,10 @@ export async function updateDeliveryProgress(
       await Promise.all(followUpSaves);
     }
 
+    if (status === 'failed' || status === 'cancelled') {
+      void triggerThrottledDispatchSweep({ force: true });
+    }
+
     res.json({
       success: true,
       data: sanitizeAssignmentForPartner(assignment),
@@ -1791,6 +1934,9 @@ export async function completeDeliveryWithPod(
         });
       }
     }
+
+    // Rider is now free — immediately sweep waiting orders / Carrier bookings
+    void triggerThrottledDispatchSweep({ force: true });
 
     res.json({
       success: true,

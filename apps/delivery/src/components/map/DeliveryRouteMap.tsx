@@ -68,7 +68,8 @@ export default function DeliveryRouteMap({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibreglTypes.Map | null>(null);
   const riderMarkerRef = useRef<maplibreglTypes.Marker | null>(null);
-  const lastRoutedRiderRef = useRef<{ lat: number; lng: number } | null>(null);
+  const lastRoutedKeyRef = useRef<string | null>(null);
+  const [mapStyleReady, setMapStyleReady] = useState(false);
   const [resolvedPickupCoords, setResolvedPickupCoords] = useState<{ lat: number; lng: number } | null>(
     typeof pickupLocation.lat === 'number' &&
       typeof pickupLocation.lng === 'number' &&
@@ -168,14 +169,17 @@ export default function DeliveryRouteMap({
     const maplibregl = getMapLibre();
     if (!containerRef.current || !maplibregl) return;
 
-    const centerLng = riderLocation?.lng ?? activeTarget?.lng ?? resolvedPickupCoords?.lng ?? 77.5946;
-    const centerLat = riderLocation?.lat ?? activeTarget?.lat ?? resolvedPickupCoords?.lat ?? 12.9716;
+    setMapStyleReady(false);
+    lastRoutedKeyRef.current = null;
+
+    const centerLng = activeTarget?.lng ?? riderLocation?.lng ?? resolvedPickupCoords?.lng ?? 77.5946;
+    const centerLat = activeTarget?.lat ?? riderLocation?.lat ?? resolvedPickupCoords?.lat ?? 12.9716;
 
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: 'https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json',
       center: [centerLng, centerLat],
-      zoom: 12,
+      zoom: 13,
       attributionControl: false,
     });
 
@@ -210,7 +214,7 @@ export default function DeliveryRouteMap({
         .setLngLat([resolvedDropCoords.lng, resolvedDropCoords.lat])
         .setPopup(
           new maplibregl.Popup({ offset: 16 }).setHTML(
-            `<strong>Customer:</strong> ${dropLocation.name}<br/>${dropLocation.line1}, ${dropLocation.city}`,
+            `<strong>${taskType === 'carrier' ? 'Receiver' : 'Customer'}:</strong> ${dropLocation.name}<br/>${dropLocation.line1}, ${dropLocation.city}`,
           ),
         )
         .addTo(map);
@@ -231,103 +235,19 @@ export default function DeliveryRouteMap({
     }
 
     if (pointsCount >= 2) {
-      map.fitBounds(bounds, { padding: 46, maxZoom: 15, duration: 0 });
+      map.fitBounds(bounds, { padding: { top: 54, bottom: 32, left: 32, right: 32 }, maxZoom: 15, duration: 0 });
     }
 
-    const controller = new AbortController();
-    let styleReady = false;
-
-    const applyRouteGeometry = (coordinates: [number, number][], dashed: boolean) => {
-      if (!styleReady || !mapRef.current) return;
-      const geojson: GeoJSON.Feature<GeoJSON.LineString> = {
-        type: 'Feature',
-        properties: {},
-        geometry: {
-          type: 'LineString',
-          coordinates,
-        },
-      };
-
-      const existing = map.getSource('delivery-route') as maplibreglTypes.GeoJSONSource | undefined;
-      if (existing) {
-        existing.setData(geojson);
-        if (map.getLayer('delivery-route-line')) {
-          map.setPaintProperty('delivery-route-line', 'line-dasharray', dashed ? [2, 2] : [1, 0]);
-        }
-      } else {
-        map.addSource('delivery-route', { type: 'geojson', data: geojson });
-        map.addLayer({
-          id: 'delivery-route-casing',
-          type: 'line',
-          source: 'delivery-route',
-          layout: { 'line-join': 'round', 'line-cap': 'round' },
-          paint: {
-            'line-color': '#FFFFFF',
-            'line-width': 7,
-            'line-opacity': 0.9,
-          },
-        });
-        map.addLayer({
-          id: 'delivery-route-line',
-          type: 'line',
-          source: 'delivery-route',
-          layout: { 'line-join': 'round', 'line-cap': 'round' },
-          paint: {
-            'line-color': routeColor,
-            'line-width': 4,
-            'line-dasharray': dashed ? [2, 2] : [1, 0],
-          },
-        });
-      }
-
-      const routeBounds = new maplibregl.LngLatBounds();
-      for (const pt of coordinates) {
-        routeBounds.extend(pt);
-      }
-      map.fitBounds(routeBounds, { padding: 48, maxZoom: 15, duration: 250 });
-    };
-
-    const drawRoute = async () => {
-      if (!riderLocation || !activeTarget) {
-        setRouteSummary(null);
-        return;
-      }
-      lastRoutedRiderRef.current = { lat: riderLocation.lat, lng: riderLocation.lng };
-
-      const straightCoords: [number, number][] = [
-        [riderLocation.lng, riderLocation.lat],
-        [activeTarget.lng, activeTarget.lat],
-      ];
-      applyRouteGeometry(straightCoords, true);
-
-      const road = await fetchRoadRoute(
-        { lat: riderLocation.lat, lng: riderLocation.lng },
-        activeTarget,
-        controller.signal,
-      );
-      if (controller.signal.aborted || !mapRef.current) return;
-      if (road) {
-        applyRouteGeometry(road.coordinates, false);
-        setRouteSummary({
-          distanceKm: road.distanceKm,
-          durationMin: road.durationMin,
-          isRoadRoute: true,
-        });
-      } else {
-        setRouteSummary(null);
-      }
-    };
-
     map.once('load', () => {
-      styleReady = true;
-      drawRoute();
+      setMapStyleReady(true);
     });
 
     mapRef.current = map;
 
     return () => {
-      controller.abort();
+      setMapStyleReady(false);
       riderMarkerRef.current = null;
+      lastRoutedKeyRef.current = null;
       map.remove();
       mapRef.current = null;
     };
@@ -339,7 +259,11 @@ export default function DeliveryRouteMap({
     pickupLocation.pincode,
     resolvedDropCoords?.lat,
     resolvedDropCoords?.lng,
+    dropLocation.name,
+    dropLocation.line1,
+    dropLocation.city,
     showDrop,
+    taskType,
     routeColor,
   ]);
 
@@ -360,60 +284,108 @@ export default function DeliveryRouteMap({
       riderMarkerRef.current.setLngLat([riderLocation.lng, riderLocation.lat]);
     }
 
-    if (!activeTarget || !map.isStyleLoaded()) return;
-
-    const movedMeters = lastRoutedRiderRef.current
-      ? calculateStopDistanceMeters(
-          lastRoutedRiderRef.current.lat,
-          lastRoutedRiderRef.current.lng,
-          riderLocation.lat,
-          riderLocation.lng,
-        )
-      : null;
-
-    if (lastRoutedRiderRef.current && movedMeters !== null && movedMeters < 150) {
+    if (!mapStyleReady || !activeTarget) {
+      setRouteSummary(null);
       return;
     }
 
-    lastRoutedRiderRef.current = { lat: riderLocation.lat, lng: riderLocation.lng };
+    const targetKey = `${showDrop ? 'drop' : 'pickup'}:${activeTarget.lat.toFixed(5)},${activeTarget.lng.toFixed(5)}`;
+    const prevKey = lastRoutedKeyRef.current;
+    if (prevKey && prevKey.startsWith(targetKey)) {
+      const [, prevLatStr, prevLngStr] = prevKey.split('|');
+      const movedMeters = calculateStopDistanceMeters(
+        Number(prevLatStr),
+        Number(prevLngStr),
+        riderLocation.lat,
+        riderLocation.lng,
+      );
+      if (movedMeters !== null && movedMeters < 120) {
+        return;
+      }
+    }
+
+    lastRoutedKeyRef.current = `${targetKey}|${riderLocation.lat}|${riderLocation.lng}`;
     const controller = new AbortController();
+
+    const applyRouteGeometry = (coordinates: [number, number][], dashed: boolean) => {
+      if (!mapRef.current) return;
+      const geojson: GeoJSON.Feature<GeoJSON.LineString> = {
+        type: 'Feature',
+        properties: {},
+        geometry: { type: 'LineString', coordinates },
+      };
+      const existing = mapRef.current.getSource('delivery-route') as maplibreglTypes.GeoJSONSource | undefined;
+      if (existing) {
+        existing.setData(geojson);
+        if (mapRef.current.getLayer('delivery-route-line')) {
+          mapRef.current.setPaintProperty('delivery-route-line', 'line-color', routeColor);
+          mapRef.current.setPaintProperty('delivery-route-line', 'line-dasharray', dashed ? [2, 2] : [1, 0]);
+        }
+      } else {
+        mapRef.current.addSource('delivery-route', { type: 'geojson', data: geojson });
+        mapRef.current.addLayer({
+          id: 'delivery-route-casing',
+          type: 'line',
+          source: 'delivery-route',
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: {
+            'line-color': '#FFFFFF',
+            'line-width': 7,
+            'line-opacity': 0.9,
+          },
+        });
+        mapRef.current.addLayer({
+          id: 'delivery-route-line',
+          type: 'line',
+          source: 'delivery-route',
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: {
+            'line-color': routeColor,
+            'line-width': 4,
+            'line-dasharray': dashed ? [2, 2] : [1, 0],
+          },
+        });
+      }
+
+      if (maplibregl) {
+        const b = new maplibregl.LngLatBounds();
+        b.extend([riderLocation.lng, riderLocation.lat]);
+        b.extend([activeTarget.lng, activeTarget.lat]);
+        for (const pt of coordinates) b.extend(pt);
+        mapRef.current.fitBounds(b, {
+          padding: { top: 54, bottom: 32, left: 32, right: 32 },
+          maxZoom: 15,
+          duration: 250,
+        });
+      }
+    };
+
+    const straightCoords: [number, number][] = [
+      [riderLocation.lng, riderLocation.lat],
+      [activeTarget.lng, activeTarget.lat],
+    ];
+    applyRouteGeometry(straightCoords, true);
+
     fetchRoadRoute(
       { lat: riderLocation.lat, lng: riderLocation.lng },
       activeTarget,
       controller.signal,
     ).then((road) => {
       if (controller.signal.aborted || !mapRef.current) return;
-      const coords: [number, number][] = road
-        ? road.coordinates
-        : [
-            [riderLocation.lng, riderLocation.lat],
-            [activeTarget.lng, activeTarget.lat],
-          ];
-      const existing = mapRef.current.getSource('delivery-route') as
-        | maplibreglTypes.GeoJSONSource
-        | undefined;
-      if (existing) {
-        existing.setData({
-          type: 'Feature',
-          properties: {},
-          geometry: { type: 'LineString', coordinates: coords },
-        });
-      }
       if (road) {
+        applyRouteGeometry(road.coordinates, false);
         setRouteSummary({
           distanceKm: road.distanceKm,
           durationMin: road.durationMin,
           isRoadRoute: true,
         });
-      }
-      if (maplibregl) {
-        const b = new maplibregl.LngLatBounds();
-        for (const pt of coords) b.extend(pt);
-        mapRef.current.fitBounds(b, { padding: 48, maxZoom: 15, duration: 250 });
+      } else {
+        setRouteSummary(null);
       }
     });
+
     return () => controller.abort();
-  }, [riderLocation, activeTarget]);
+  }, [mapStyleReady, riderLocation, activeTarget, showDrop, routeColor]);
 
   return (
     <Box>
