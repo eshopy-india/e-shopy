@@ -11,6 +11,7 @@ import {
   uploadDeliveryPodPhoto,
   updateDeliveryAvailability,
   updateDeliveryLocation,
+  heartbeatDeliveryPartner,
   adminListDeliveryPartners,
   adminCreateDeliveryPartner,
   adminUpdateDeliveryPartnerDetails,
@@ -70,6 +71,7 @@ router.post(
 );
 router.patch('/delivery/me/availability', attachUser, requireAuth, updateDeliveryAvailability);
 router.post('/delivery/me/location', attachUser, requireAuth, updateDeliveryLocation);
+router.post('/delivery/me/heartbeat', attachUser, requireAuth, heartbeatDeliveryPartner);
 
 // Rider Support / Query endpoints (authenticated delivery partner)
 router.get('/delivery/support', attachUser, requireAuth, listMyRiderSupportTickets);

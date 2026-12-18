@@ -67,6 +67,7 @@ interface Category {
   description?: string;
   image?: string;
   productCount?: number;
+  children?: Category[];
 }
 
 interface ServiceItem {
@@ -204,6 +205,7 @@ export default function MobileSplitStorefront({
   const [leftMode, setLeftMode] = useState<"services" | "categories">(initialMode);
   const [activeService, setActiveService] = useState<string>("shopping");
   const [selectedCategory, setSelectedCategory] = useState<string | null>(initialCategory || null);
+  const [selectedSubcategory, setSelectedSubcategory] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const activeCarrierCount = useActiveCarrierOrdersCount();
 
@@ -259,6 +261,7 @@ export default function MobileSplitStorefront({
     } else if (!tabParam && !initialCategory) {
       setLeftMode("services");
       setSelectedCategory(null);
+      setSelectedSubcategory(null);
     }
   }, [tabParam, initialCategory]);
 
@@ -292,12 +295,12 @@ export default function MobileSplitStorefront({
     staleTime: 1000 * 60 * 5,
   });
 
-  // ── Fetch categories (with hasProducts=true) ─────────────────────────────────
+  // ── Fetch categories tree (with hasProducts=true) ─────────────────────────────
   const { data: categories = [], isLoading: catsLoading } = useQuery<Category[]>({
     queryKey: ["categories-mobile-split"],
     queryFn: async () => {
       try {
-        const { data } = await api.get("/categories?parent=null&hasProducts=true");
+        const { data } = await api.get("/categories?tree=true&hasProducts=true");
         const list = (data.data || []) as Category[];
         if (list.length > 0) return list;
       } catch {
@@ -316,6 +319,9 @@ export default function MobileSplitStorefront({
   );
 
   const visibleCategories = categories.filter((cat) => {
+    if (Array.isArray(cat.children) && cat.children.length > 0) {
+      return true;
+    }
     // 1. If backend gave productCount, strictly respect it
     if (cat.productCount !== undefined) {
       return cat.productCount > 0;
@@ -331,6 +337,15 @@ export default function MobileSplitStorefront({
     return true;
   });
 
+  const activeCategoryObj = selectedCategory
+    ? visibleCategories.find((c) => c.slug === selectedCategory) || null
+    : null;
+  const activeSubcategories = activeCategoryObj?.children ?? [];
+  const activeSubcategoryObj = selectedSubcategory
+    ? activeSubcategories.find((s) => s.slug === selectedSubcategory) || null
+    : null;
+  const activeCategorySlug = selectedSubcategory || selectedCategory;
+
   // ── Fetch products for currently selected category or search query ──────────
   const isSearching = Boolean(debouncedSearch.trim());
 
@@ -344,6 +359,7 @@ export default function MobileSplitStorefront({
     queryKey: [
       "mobile-split-products",
       selectedCategory,
+      selectedSubcategory,
       debouncedSearch,
       sortBy,
       inStockOnly,
@@ -355,8 +371,8 @@ export default function MobileSplitStorefront({
       if (debouncedSearch.trim()) {
         params.set("q", debouncedSearch.trim());
       }
-      if (selectedCategory) {
-        params.set("category", selectedCategory);
+      if (activeCategorySlug) {
+        params.set("category", activeCategorySlug);
       }
       if (sortBy && sortBy !== "relevance") {
         params.set("sort", sortBy);
@@ -370,7 +386,7 @@ export default function MobileSplitStorefront({
       params.set("limit", "40");
 
       const endpoint =
-        debouncedSearch.trim() || selectedCategory || hasActiveFilters
+        debouncedSearch.trim() || activeCategorySlug || hasActiveFilters
           ? `/search?${params.toString()}`
           : `/products?limit=24`;
 
@@ -389,7 +405,7 @@ export default function MobileSplitStorefront({
         console.warn("Mobile split products fetch failed, using fallback", err);
       }
 
-      if (items.length === 0 && !debouncedSearch.trim() && !selectedCategory) {
+      if (items.length === 0 && !debouncedSearch.trim() && !activeCategorySlug) {
         items = DUMMY_PRODUCTS;
         total = DUMMY_PRODUCTS.length;
       }
@@ -425,9 +441,17 @@ export default function MobileSplitStorefront({
   const products = productsData?.items ?? [];
   const dealProducts = dealProductsData ?? [];
 
-  // ── Category selection handler ─────────────────────────────────────────────
+  // ── Category & subcategory selection handlers ──────────────────────────────
   const handleSelectCategory = useCallback((slug: string | null) => {
     setSelectedCategory(slug);
+    setSelectedSubcategory(null);
+    if (rightPanelRef.current) {
+      rightPanelRef.current.scrollTop = 0;
+    }
+  }, []);
+
+  const handleSelectSubcategory = useCallback((subSlug: string | null) => {
+    setSelectedSubcategory(subSlug);
     if (rightPanelRef.current) {
       rightPanelRef.current.scrollTop = 0;
     }
@@ -525,6 +549,8 @@ export default function MobileSplitStorefront({
           <Box
             onClick={() => {
               setLeftMode("services");
+              setSelectedCategory(null);
+              setSelectedSubcategory(null);
               setSearchParams({});
             }}
             role="button"
@@ -717,7 +743,7 @@ export default function MobileSplitStorefront({
               </Typography>
             </Box>
 
-            {/* List of Category Icons - ONLY THOSE WITH PRODUCTS */}
+            {/* List of Categories or Selected Category + Subcategories */}
             {catsLoading
               ? Array.from({ length: 5 }).map((_, i) => (
                   <Box key={i} sx={{ px: 1, py: 0.75, textAlign: "center", flexShrink: 0 }}>
@@ -725,12 +751,16 @@ export default function MobileSplitStorefront({
                     <Skeleton variant="text" width="80%" sx={{ mx: "auto", fontSize: "0.6rem" }} />
                   </Box>
                 ))
-              : visibleCategories.map((cat) => {
-                  const isSelected = selectedCategory === cat.slug;
-                  return (
+              : (() => {
+                  const renderSidebarTile = (
+                    cat: Category,
+                    isSelected: boolean,
+                    onClick: () => void,
+                    isSubcategory = false
+                  ) => (
                     <Box
                       key={cat.id}
-                      onClick={() => handleSelectCategory(cat.slug)}
+                      onClick={onClick}
                       role="button"
                       tabIndex={0}
                       sx={{
@@ -739,8 +769,8 @@ export default function MobileSplitStorefront({
                         alignItems: "center",
                         justifyContent: "flex-start",
                         flexShrink: 0,
-                        minHeight: 62,
-                        py: 0.65,
+                        minHeight: isSubcategory ? 54 : 62,
+                        py: isSubcategory ? 0.5 : 0.65,
                         px: 0.35,
                         mx: 0.35,
                         my: 0.25,
@@ -754,7 +784,6 @@ export default function MobileSplitStorefront({
                         },
                       }}
                     >
-                      {/* Icon image or custom SVG/MUI icon */}
                       {cat.image ? (
                         <Box
                           component="img"
@@ -764,8 +793,8 @@ export default function MobileSplitStorefront({
                             (e.currentTarget as HTMLImageElement).style.display = "none";
                           }}
                           sx={{
-                            width: 34,
-                            height: 34,
+                            width: isSubcategory ? 28 : 34,
+                            height: isSubcategory ? 28 : 34,
                             borderRadius: "8px",
                             objectFit: "cover",
                             mb: 0.3,
@@ -776,8 +805,8 @@ export default function MobileSplitStorefront({
                       ) : (
                         <Box
                           sx={{
-                            width: 34,
-                            height: 34,
+                            width: isSubcategory ? 28 : 34,
+                            height: isSubcategory ? 28 : 34,
                             borderRadius: "8px",
                             bgcolor: isSelected ? "rgba(255,121,0,0.18)" : (isLight ? "#E2E8F0" : "#1E293B"),
                             display: "flex",
@@ -792,10 +821,9 @@ export default function MobileSplitStorefront({
                         </Box>
                       )}
 
-                      {/* Clearly visible category label: 10px font, 2-line wrap, proper line-height */}
                       <Typography
                         sx={{
-                          fontSize: "0.64rem",
+                          fontSize: isSubcategory ? "0.6rem" : "0.64rem",
                           fontWeight: isSelected ? 800 : 700,
                           color: isSelected ? "#FF7900" : textPrimary,
                           textAlign: "center",
@@ -813,7 +841,46 @@ export default function MobileSplitStorefront({
                       </Typography>
                     </Box>
                   );
-                })}
+
+                  if (selectedCategory && activeCategoryObj) {
+                    return (
+                      <>
+                        {renderSidebarTile(
+                          activeCategoryObj,
+                          selectedSubcategory === null,
+                          () => handleSelectSubcategory(null)
+                        )}
+                        {activeSubcategories.length > 0 && (
+                          <>
+                            <Box
+                              sx={{
+                                mx: 0.75,
+                                my: 0.4,
+                                borderTop: `1px dashed ${borderColor}`,
+                              }}
+                            />
+                            {activeSubcategories.map((sub) =>
+                              renderSidebarTile(
+                                sub,
+                                selectedSubcategory === sub.slug,
+                                () => handleSelectSubcategory(sub.slug),
+                                true
+                              )
+                            )}
+                          </>
+                        )}
+                      </>
+                    );
+                  }
+
+                  return visibleCategories.map((cat) =>
+                    renderSidebarTile(
+                      cat,
+                      selectedCategory === cat.slug,
+                      () => handleSelectCategory(cat.slug)
+                    )
+                  );
+                })()}
           </>
         )}
       </Box>
@@ -994,6 +1061,7 @@ export default function MobileSplitStorefront({
                     onClick: () => {
                       setSearchTerm("");
                       setSelectedCategory(null);
+                      setSelectedSubcategory(null);
                       setLeftMode("services");
                       setSearchParams({});
                       closeMobileSearch();
@@ -1008,11 +1076,18 @@ export default function MobileSplitStorefront({
                     label: "Categories",
                     onClick: () => handleSelectCategory(null),
                   });
-                  trail.push({
-                    label:
-                      visibleCategories.find((c) => c.slug === selectedCategory)?.name ||
-                      selectedCategory,
-                  });
+                  const catLabel = activeCategoryObj?.name || selectedCategory;
+                  if (selectedSubcategory) {
+                    trail.push({
+                      label: catLabel,
+                      onClick: () => handleSelectSubcategory(null),
+                    });
+                    trail.push({
+                      label: activeSubcategoryObj?.name || selectedSubcategory,
+                    });
+                  } else {
+                    trail.push({ label: catLabel });
+                  }
                 } else if (isCategoryView) {
                   trail.push({ label: "Categories" });
                 }
@@ -1055,8 +1130,10 @@ export default function MobileSplitStorefront({
             >
               {isSearching
                 ? `Results for "${debouncedSearch}"`
+                : selectedSubcategory
+                ? activeSubcategoryObj?.name || selectedSubcategory
                 : selectedCategory
-                ? visibleCategories.find((c) => c.slug === selectedCategory)?.name || selectedCategory
+                ? activeCategoryObj?.name || selectedCategory
                 : "Top Deals & Catalog"}
             </Typography>
           </Box>

@@ -12,6 +12,7 @@ import { useDeliveryAppReleaseStore } from './store/appRelease.store';
 import { notifyNativeOtaBundleReady } from './hooks/useAppReleaseUpdater';
 import { warmupDeliveryDeviceIdentity } from './utils/deviceIdentity';
 import { DELIVERY_FEATURE_FLAGS } from './config/featureFlags';
+import ErrorBoundary from './components/ErrorBoundary';
 
 import DeliveryLayout from './layouts/DeliveryLayout';
 import LoginPage from './pages/LoginPage';
@@ -99,23 +100,26 @@ export default function App() {
 
   if (!isNativeApp) {
     return (
-      <QueryClientProvider client={queryClient}>
-        <ThemeProvider theme={deliveryTheme}>
-          <CssBaseline />
-          <BrowserRouter>
-            <Routes>
-              <Route path="/login" element={<WebRiderPortalPage initialMode="login" />} />
-              <Route path="/register" element={<WebRiderPortalPage initialMode="register" />} />
-              <Route path="*" element={<WebRiderPortalPage initialMode="register" />} />
-            </Routes>
-          </BrowserRouter>
-        </ThemeProvider>
-      </QueryClientProvider>
+      <ErrorBoundary>
+        <QueryClientProvider client={queryClient}>
+          <ThemeProvider theme={deliveryTheme}>
+            <CssBaseline />
+            <BrowserRouter>
+              <Routes>
+                <Route path="/login" element={<WebRiderPortalPage initialMode="login" />} />
+                <Route path="/register" element={<WebRiderPortalPage initialMode="register" />} />
+                <Route path="*" element={<WebRiderPortalPage initialMode="register" />} />
+              </Routes>
+            </BrowserRouter>
+          </ThemeProvider>
+        </QueryClientProvider>
+      </ErrorBoundary>
     );
   }
 
   return (
-    <QueryClientProvider client={queryClient}>
+    <ErrorBoundary>
+      <QueryClientProvider client={queryClient}>
       <ThemeProvider theme={deliveryTheme}>
         <CssBaseline />
         <BrowserRouter>
@@ -158,5 +162,6 @@ export default function App() {
         </BrowserRouter>
       </ThemeProvider>
     </QueryClientProvider>
+    </ErrorBoundary>
   );
 }

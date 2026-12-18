@@ -11,6 +11,7 @@ import orderRoutes from './routes/order.routes.js';
 import cartRoutes from './routes/cart.routes.js';
 import deliveryRoutes from './routes/delivery.routes.js';
 import carrierRoutes from './routes/carrier.routes.js';
+import { triggerThrottledDispatchSweep } from './controllers/delivery.controller.js';
 import { Coupon } from './models/coupon.model.js';
 import {
   createCheckoutOrder,
@@ -300,6 +301,11 @@ async function start(): Promise<void> {
     app.listen(PORT, () => {
       log.info({ port: PORT }, 'Order service listening');
     });
+    // Background dispatch sweeper: expires unaccepted offers (>60s) and assigns waiting orders
+    const sweepInterval = setInterval(() => {
+      void triggerThrottledDispatchSweep();
+    }, 20_000);
+    sweepInterval.unref();
   }
 }
 

@@ -196,6 +196,88 @@ export async function getCarrierQuote(
  * POST /api/v1/carrier/orders
  * Creates a Carrier booking (Razorpay + Wallet only) and auto-assigns nearest matching rider when paid.
  */
+const PAYMENT_PENDING_EXPIRY_MS = 30 * 60 * 1000;
+
+async function refundCarrierWalletAndCancelDraft(
+  carrierOrder: any,
+  reason: string,
+  actor: string,
+): Promise<void> {
+  const now = new Date();
+  await cancelActiveAssignmentForCarrierOrder(carrierOrder, reason, actor);
+
+  if (carrierOrder.pricing?.walletAmountPaidPaise > 0 && carrierOrder.paymentStatus !== 'refunded') {
+    try {
+      const authDb = getAuthDbForCarrier();
+      const isObjId = mongoose.Types.ObjectId.isValid(carrierOrder.userId);
+      const customer = await authDb.collection('customers').findOneAndUpdate(
+        isObjId ? { _id: new mongoose.Types.ObjectId(carrierOrder.userId) } : { userId: carrierOrder.userId },
+        { $inc: { walletBalance: carrierOrder.pricing.walletAmountPaidPaise } },
+        { returnDocument: 'after' },
+      );
+      if (customer) {
+        const newBal = Number((customer.walletBalance ?? customer.value?.walletBalance) ?? 0);
+        await authDb.collection('wallettransactions').insertOne({
+          transactionId: `txn_crr_ref_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+          userId: String(customer._id || carrierOrder.userId),
+          type: 'credit',
+          category: 'carrier_refund',
+          amount: carrierOrder.pricing.walletAmountPaidPaise,
+          amountRupees: Number((carrierOrder.pricing.walletAmountPaidPaise / 100).toFixed(2)),
+          balanceAfter: newBal,
+          balanceAfterRupees: Number((newBal / 100).toFixed(2)),
+          status: 'success',
+          referenceId: carrierOrder.bookingCode,
+          description: `Wallet refund for cancelled Carrier #${carrierOrder.bookingCode}`,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+    } catch (refundErr) {
+      log.error({ refundErr, bookingCode: carrierOrder.bookingCode }, 'Carrier wallet refund failed');
+    }
+  }
+
+  carrierOrder.status = 'cancelled';
+  carrierOrder.cancellationReason = reason;
+  carrierOrder.cancelledBy = actor;
+  carrierOrder.cancelledAt = now;
+  carrierOrder.paymentStatus =
+    carrierOrder.paymentStatus === 'paid' || carrierOrder.pricing?.walletAmountPaidPaise > 0
+      ? 'refunded'
+      : 'failed';
+  carrierOrder.trackingHistory.push({
+    status: 'cancelled',
+    note: reason,
+    changedBy: actor,
+    timestamp: now.toISOString(),
+  });
+  carrierOrder.statusHistory.push({
+    status: 'cancelled',
+    changedBy: actor,
+    changedAt: now.toISOString(),
+    note: reason,
+  });
+
+  await carrierOrder.save();
+}
+
+async function expireStalePendingCarrierDrafts(userId: string): Promise<void> {
+  const cutoff = new Date(Date.now() - PAYMENT_PENDING_EXPIRY_MS);
+  const staleDrafts = await CarrierOrder.find({
+    userId,
+    status: 'payment_pending',
+    createdAt: { $lt: cutoff },
+  });
+  for (const draft of staleDrafts) {
+    await refundCarrierWalletAndCancelDraft(
+      draft,
+      'Unpaid Carrier booking draft expired after 30 minutes without payment',
+      'System',
+    );
+  }
+}
+
 export async function createCarrierBooking(
   req: Request,
   res: Response,
@@ -207,6 +289,26 @@ export async function createCarrierBooking(
       res.status(401).json({
         success: false,
         error: { code: 'UNAUTHORIZED', message: 'Please sign in to book E-Shopy Carrier.' },
+      });
+      return;
+    }
+
+    await expireStalePendingCarrierDrafts(userId).catch(() => undefined);
+
+    const existingPending = await CarrierOrder.findOne({
+      userId,
+      status: 'payment_pending',
+    })
+      .sort({ createdAt: -1 })
+      .lean();
+    if (existingPending) {
+      res.status(409).json({
+        success: false,
+        data: { ...existingPending, id: String(existingPending._id) },
+        error: {
+          code: 'PENDING_PAYMENT_EXISTS',
+          message: `You already have an unpaid Carrier booking (#${existingPending.bookingCode}). Complete its payment or cancel it first.`,
+        },
       });
       return;
     }
@@ -484,6 +586,8 @@ export async function listMyCarrierBookings(
       return;
     }
 
+    await expireStalePendingCarrierDrafts(userId).catch(() => undefined);
+
     const items = await CarrierOrder.find({ userId })
       .sort({ createdAt: -1 })
       .limit(50)
@@ -711,65 +815,9 @@ export async function cancelCarrierBooking(
     }
 
     const reason = String(req.body?.reason || 'Cancelled by customer').trim();
-    const now = new Date();
     const actor = carrierOrder.customerName || 'Customer';
 
-    await cancelActiveAssignmentForCarrierOrder(carrierOrder, reason, actor);
-
-    // Refund wallet deduction if booking was paid via wallet
-    if (carrierOrder.pricing?.walletAmountPaidPaise > 0) {
-      try {
-        const authDb = getAuthDbForCarrier();
-        const isObjId = mongoose.Types.ObjectId.isValid(carrierOrder.userId);
-        const customer = await authDb.collection('customers').findOneAndUpdate(
-          isObjId ? { _id: new mongoose.Types.ObjectId(carrierOrder.userId) } : { userId: carrierOrder.userId },
-          { $inc: { walletBalance: carrierOrder.pricing.walletAmountPaidPaise } },
-          { returnDocument: 'after' },
-        );
-        if (customer) {
-          const newBal = Number((customer.walletBalance ?? customer.value?.walletBalance) ?? 0);
-          await authDb.collection('wallettransactions').insertOne({
-            transactionId: `txn_crr_ref_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-            userId: String(customer._id || carrierOrder.userId),
-            type: 'credit',
-            category: 'carrier_refund',
-            amount: carrierOrder.pricing.walletAmountPaidPaise,
-            amountRupees: Number((carrierOrder.pricing.walletAmountPaidPaise / 100).toFixed(2)),
-            balanceAfter: newBal,
-            balanceAfterRupees: Number((newBal / 100).toFixed(2)),
-            status: 'success',
-            referenceId: carrierOrder.bookingCode,
-            description: `Wallet refund for cancelled Carrier #${carrierOrder.bookingCode}`,
-            createdAt: now,
-            updatedAt: now,
-          });
-        }
-      } catch (refundErr) {
-        log.error({ refundErr, bookingCode: carrierOrder.bookingCode }, 'Carrier wallet refund failed');
-      }
-    }
-
-    carrierOrder.status = 'cancelled';
-    carrierOrder.cancellationReason = reason;
-    carrierOrder.cancelledBy = actor;
-    carrierOrder.cancelledAt = now;
-    if (carrierOrder.paymentStatus === 'paid') {
-      carrierOrder.paymentStatus = 'refunded';
-    }
-    carrierOrder.trackingHistory.push({
-      status: 'cancelled',
-      note: reason,
-      changedBy: actor,
-      timestamp: now.toISOString(),
-    });
-    carrierOrder.statusHistory.push({
-      status: 'cancelled',
-      changedBy: actor,
-      changedAt: now.toISOString(),
-      note: reason,
-    });
-
-    await carrierOrder.save();
+    await refundCarrierWalletAndCancelDraft(carrierOrder, reason, actor);
     res.json({ success: true, data: carrierOrder, message: 'Carrier booking cancelled.' });
   } catch (err) {
     next(err);
@@ -795,6 +843,8 @@ export async function adminListCarrierOrders(
     const filter: Record<string, unknown> = {};
     if (status && status !== 'all' && isCarrierOrderStatus(status)) {
       filter.status = status;
+    } else if (!status || status === 'all') {
+      filter.status = { $ne: 'payment_pending' };
     }
     if (vehicleKey && vehicleKey !== 'all' && isCarrierVehicleKey(vehicleKey)) {
       filter.vehicleKey = vehicleKey;
@@ -841,6 +891,7 @@ export async function adminListCarrierOrders(
 
     const summary = {
       total: 0,
+      paymentPending: 0,
       searchingRider: 0,
       activeInTransit: 0,
       delivered: 0,
@@ -848,6 +899,10 @@ export async function adminListCarrierOrders(
       totalRevenuePaise: 0,
     };
     for (const row of allCounts as Array<{ _id: string; count: number; revenuePaise: number }>) {
+      if (row._id === 'payment_pending') {
+        summary.paymentPending += row.count;
+        continue;
+      }
       summary.total += row.count;
       summary.totalRevenuePaise += row.revenuePaise || 0;
       if (row._id === 'searching_rider') summary.searchingRider += row.count;

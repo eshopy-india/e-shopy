@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useParams, useNavigate, Link as RouterLink } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -51,6 +51,30 @@ export default function ProductDetailPage() {
 
   const product = apiProduct;
 
+  useEffect(() => {
+    if (product?.variants && product.variants.length > 0) {
+      const firstInStock = product.variants.find((v) => (v.stock ?? 0) > 0) ?? product.variants[0];
+      setSelectedVariant(firstInStock);
+      setSelectedImageIndex(0);
+    } else {
+      setSelectedVariant(null);
+    }
+  }, [product?.id]);
+
+  const mergedSpecifications = useMemo(() => {
+    const base = product?.attributes ?? [];
+    const variantSpecs = selectedVariant?.specifications ?? [];
+    if (base.length === 0 && variantSpecs.length === 0) return [];
+    const map = new Map<string, { key: string; value: string }>();
+    for (const item of base) {
+      if (item?.key) map.set(item.key.trim().toLowerCase(), { key: item.key, value: item.value });
+    }
+    for (const item of variantSpecs) {
+      if (item?.key) map.set(item.key.trim().toLowerCase(), { key: item.key, value: item.value });
+    }
+    return Array.from(map.values());
+  }, [product?.attributes, selectedVariant]);
+
   if (isLoading && !product) {
     return (
       <Box sx={{ display: 'flex', justifyContent: 'center', py: 16 }}>
@@ -73,21 +97,30 @@ export default function ProductDetailPage() {
     );
   }
 
-  const applicablePrice = selectedVariant?.sellingPriceOverride || product.pricing?.applicablePrice || product.pricing?.sellingPrice || 0;
-  const mrp = product.pricing?.mrp ?? applicablePrice;
+  const applicablePrice = selectedVariant?.sellingPriceOverride ?? product.pricing?.applicablePrice ?? product.pricing?.sellingPrice ?? 0;
+  const mrp = selectedVariant?.mrpOverride ?? product.pricing?.mrp ?? applicablePrice;
   const hasDiscount = mrp > applicablePrice;
-  const savingsPercent = product.pricing?.savingsPercent ?? (hasDiscount ? Math.round(((mrp - applicablePrice) / mrp) * 100) : 0);
+  const savingsPercent = hasDiscount ? Math.round(((mrp - applicablePrice) / mrp) * 100) : 0;
   const savingsAmount = mrp - applicablePrice;
   const isDeal = product.pricing?.dealActive;
-  const isOutOfStock = (product.stock ?? 0) <= 0;
+  const activeStock = selectedVariant ? (selectedVariant.stock ?? 0) : (product.stock ?? 0);
+  const isOutOfStock = activeStock <= 0;
   const activeCartQty =
     cartItems.find(
       (i) => i.productId === product.id && (i.variantId ?? null) === (selectedVariant?.id ?? null),
     )?.quantity ?? 0;
 
-  const images = product.images?.length
+  const sortedProductImages = product.images?.length
     ? [...product.images].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
     : [{ id: 'default', url: 'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=800&q=80', order: 0 }];
+
+  const images =
+    selectedVariant?.images && selectedVariant.images.length > 0
+      ? [
+          ...selectedVariant.images.map((url, idx) => ({ id: `var-${selectedVariant.id}-${idx}`, url, order: idx })),
+          ...sortedProductImages.filter((img) => !selectedVariant.images!.includes(img.url)),
+        ]
+      : sortedProductImages;
 
   const handleAddToCart = () => {
     if (isOutOfStock) return;
@@ -331,8 +364,8 @@ export default function ProductDetailPage() {
                   </>
                 )}
                 <Typography variant="caption" color="text.secondary">·</Typography>
-                <Typography variant="caption" color="#16a34a" fontWeight={700}>
-                  {product.stock > 0 ? 'Verified In-Stock' : 'Out of Stock'}
+                <Typography variant="caption" color={activeStock > 0 ? '#16a34a' : '#dc2626'} fontWeight={700}>
+                  {activeStock > 0 ? `Verified In-Stock (${activeStock})` : 'Out of Stock'}
                 </Typography>
               </Stack>
 
@@ -395,17 +428,22 @@ export default function ProductDetailPage() {
                     {product.variants.map((v) => {
                       const isSelected = selectedVariant?.id === v.id;
                       const attrStr = v.attributes.map((a) => a.value).join(' · ');
+                      const vOutOfStock = (v.stock ?? 0) <= 0;
                       return (
                         <Chip
                           key={v.id}
-                          label={attrStr || v.sku}
-                          onClick={() => setSelectedVariant(isSelected ? null : v)}
+                          label={`${attrStr || v.sku}${vOutOfStock ? ' (Out of stock)' : ''}`}
+                          onClick={() => {
+                            setSelectedVariant(v);
+                            setSelectedImageIndex(0);
+                          }}
                           variant={isSelected ? 'filled' : 'outlined'}
                           sx={{
                             fontWeight: 700,
                             borderRadius: '6px',
                             py: 2,
                             px: 1,
+                            opacity: vOutOfStock && !isSelected ? 0.6 : 1,
                             bgcolor: isSelected ? '#FF7900 !important' : 'transparent',
                             color: isSelected ? 'white !important' : (isLight ? '#172B30' : '#F8FAFC'),
                             borderColor: isSelected ? '#FF7900' : (isLight ? '#E5E7EB' : 'rgba(255, 255, 255, 0.15)'),
@@ -560,14 +598,23 @@ export default function ProductDetailPage() {
               </Paper>
 
               {/* Specifications Table */}
-              {product.attributes && product.attributes.length > 0 && (
+              {mergedSpecifications.length > 0 && (
                 <Box sx={{ mt: 4 }}>
-                  <Typography variant="h6" fontWeight={800} sx={{ mb: 2 }}>Specifications & Details</Typography>
+                  <Stack direction="row" spacing={1.5} alignItems="center" sx={{ mb: 2 }}>
+                    <Typography variant="h6" fontWeight={800}>Specifications & Details</Typography>
+                    {selectedVariant && (
+                      <Chip
+                        size="small"
+                        label={selectedVariant.attributes.map((a) => a.value).join(' · ') || selectedVariant.sku}
+                        sx={{ fontWeight: 700, bgcolor: isLight ? '#fff7ed' : 'rgba(255, 121, 0, 0.15)', color: '#FF7900' }}
+                      />
+                    )}
+                  </Stack>
                   <Paper elevation={0} sx={{ borderRadius: '8px', border: '1px solid #e2e8f0', overflow: 'hidden' }}>
                     <Table size="small">
                       <TableBody>
-                        {product.attributes.map((attr, idx) => (
-                          <TableRow key={idx} sx={{ '&:nth-of-type(odd)': { bgcolor: '#f8fafc' } }}>
+                        {mergedSpecifications.map((attr, idx) => (
+                          <TableRow key={`${attr.key}-${idx}`} sx={{ '&:nth-of-type(odd)': { bgcolor: '#f8fafc' } }}>
                             <TableCell sx={{ fontWeight: 700, width: '40%', color: '#64748b' }}>{attr.key}</TableCell>
                             <TableCell sx={{ fontWeight: 600 }}>{attr.value}</TableCell>
                           </TableRow>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Outlet, useLocation, useNavigate, Link as RouterLink } from 'react-router';
+import ErrorBoundary from '../components/ErrorBoundary';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { App as CapApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
@@ -1038,10 +1039,12 @@ export default function DeliveryLayout() {
             />
           ) : (
             <PullToRefreshContainer onRefresh={handlePullRefresh}>
-              <Outlet
-                key={currentPartnerId || 'guest'}
-                context={{ geo, primaryActiveAssignment, hasActiveAssignments, isKycVerified, isFullyVerified }}
-              />
+              <ErrorBoundary key={location.pathname}>
+                <Outlet
+                  key={currentPartnerId || 'guest'}
+                  context={{ geo, primaryActiveAssignment, hasActiveAssignments, isKycVerified, isFullyVerified }}
+                />
+              </ErrorBoundary>
             </PullToRefreshContainer>
           )}
         </Box>

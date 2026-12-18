@@ -113,6 +113,41 @@ export async function geocodeStopLocation(
           return point;
         }
       }
+
+      // Secondary fallback: Photon (Komoot) when Nominatim returns empty or rate-limits
+      const photonRem = deadline - Date.now();
+      if (photonRem > 200) {
+        const pCtrl = new AbortController();
+        const pTimer = setTimeout(() => pCtrl.abort(), Math.min(photonRem, 700));
+        try {
+          const pResp = await fetch(
+            `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&limit=1`,
+            { signal: pCtrl.signal },
+          );
+          if (pResp.ok) {
+            const pJson = (await pResp.json()) as {
+              features?: Array<{ geometry?: { coordinates?: [number, number] }; properties?: { countrycode?: string; type?: string } }>;
+            };
+            const feat = pJson?.features?.[0];
+            const coords = feat?.geometry?.coordinates;
+            if (Array.isArray(coords) && coords.length >= 2) {
+              const lng = Number(coords[0]);
+              const lat = Number(coords[1]);
+              const inIndiaBox = lat >= 6 && lat <= 38 && lng >= 68 && lng <= 98;
+              if (inIndiaBox && !isBroadCountryCentroid(lat, lng) && feat?.properties?.type !== 'country') {
+                const point = { lat, lng };
+                setGeocodeCache(query, { point });
+                return point;
+              }
+            }
+          }
+        } catch {
+          // ignore photon fallback error
+        } finally {
+          clearTimeout(pTimer);
+        }
+      }
+
       setGeocodeCache(query, { point: null, expiresAt: Date.now() + NEGATIVE_CACHE_TTL_MS });
     } catch {
       // Negative-cache transient timeouts briefly to prevent repeated multi-second stalls

@@ -57,10 +57,6 @@ import type {
   DeliveryStopLocation,
 } from '@ornate/types';
 
-interface RazorpayGatewayConfig {
-  activeGateway?: string;
-  razorpay?: { keyId?: string };
-}
 import api from '../api/client';
 import { useAuthStore } from '../store/auth.store';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
@@ -74,6 +70,12 @@ import {
   openDeviceLocationSettings,
   requestLocationPermissionForMap,
 } from '../utils/permissions';
+import {
+  launchCarrierRazorpayCheckout,
+  type CarrierGatewayConfig,
+} from '../utils/carrierPayment';
+
+type RazorpayGatewayConfig = CarrierGatewayConfig;
 
 const VEHICLE_META: Array<{
   key: CarrierVehicleOptionKey;
@@ -125,20 +127,6 @@ function formatRupees(paise: number): string {
     minimumFractionDigits: paise % 100 === 0 ? 0 : 2,
     maximumFractionDigits: 2,
   })}`;
-}
-
-function loadRazorpayScript(): Promise<boolean> {
-  return new Promise((resolve) => {
-    if ((window as unknown as { Razorpay?: unknown }).Razorpay) {
-      resolve(true);
-      return;
-    }
-    const script = document.createElement('script');
-    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
-    script.onload = () => resolve(true);
-    script.onerror = () => resolve(false);
-    document.body.appendChild(script);
-  });
 }
 
 function statusChipProps(status: CarrierOrderStatus): { label: string; color: 'default' | 'warning' | 'info' | 'success' | 'error' } {
@@ -195,6 +183,8 @@ export default function CarrierPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [resumingPaymentId, setResumingPaymentId] = useState<string | null>(null);
+  const [cancellingDraftId, setCancellingDraftId] = useState<string | null>(null);
 
   const clearFieldError = (key: string) => {
     setFieldErrors((prev) => {
@@ -290,14 +280,23 @@ export default function CarrierPage() {
     staleTime: 5 * 60 * 1000,
   });
 
-  const { data: myShipments = [], isLoading: isLoadingShipments, refetch: refetchShipments } = useQuery<CarrierOrder[]>({
+  const { data: rawShipments, isLoading: isLoadingShipments, refetch: refetchShipments } = useQuery<CarrierOrder[]>({
     queryKey: ['my-carrier-orders'],
     queryFn: async () => {
       const { data } = await api.get('/carrier/orders');
-      return data.data?.items || [];
+      return Array.isArray(data?.data?.items) ? (data.data.items as CarrierOrder[]) : [];
     },
     enabled: isAuthenticated,
   });
+  const myShipments = Array.isArray(rawShipments) ? rawShipments : [];
+  const pendingPaymentShipments = useMemo(
+    () => myShipments.filter((s) => s.status === 'payment_pending'),
+    [myShipments],
+  );
+  const confirmedShipments = useMemo(
+    () => myShipments.filter((s) => s.status !== 'payment_pending'),
+    [myShipments],
+  );
 
   // Live quote query whenever stops have coords or pincodes
   const quoteKey = useMemo(
@@ -508,6 +507,14 @@ export default function CarrierPage() {
       return;
     }
 
+    if (pendingPaymentShipments.length > 0) {
+      const firstPending = pendingPaymentShipments[0];
+      setFormError(
+        `Complete payment for your pending Carrier booking (#${firstPending.bookingCode}) or cancel it below before creating a new order.`,
+      );
+      return;
+    }
+
     const pickupValid = validatePickupFields();
     const dropValid = validateDropFields();
     const packageValid = validatePackageFields();
@@ -534,7 +541,6 @@ export default function CarrierPage() {
       });
 
       const booking = createResp.data?.data as CarrierOrder;
-      const bookingId = booking.id || (booking as unknown as { _id?: string })._id || booking.bookingCode;
 
       queryClient.invalidateQueries({ queryKey: ['my-wallet-balance'] });
       queryClient.invalidateQueries({ queryKey: ['my-carrier-orders'] });
@@ -545,85 +551,86 @@ export default function CarrierPage() {
         return;
       }
 
-      // Open Razorpay for remaining amount
-      const paymentRes = await api.post('/payments/create-order', {
-        orderId: bookingId,
-        orderNumber: booking.bookingCode,
-        amount: booking.pricing.gatewayAmountPaise,
-        customerName: pickup.name,
-        customerEmail: user?.email || `${pickup.phone}@customer.eshopy.biz`,
-        customerPhone: pickup.phone,
-        gateway: 'razorpay',
-      });
-
-      const paymentData = paymentRes.data?.data;
-      if (!paymentData) {
-        throw new Error('Could not initialize Razorpay checkout.');
-      }
-
-      const loaded = await loadRazorpayScript();
-      if (!loaded) {
-        throw new Error('Unable to load Razorpay script. Check your internet connection.');
-      }
-
-      const razorpayKeyId =
-        paymentData.keyId ||
-        gatewayConfig?.razorpay?.keyId ||
-        import.meta.env.VITE_RAZORPAY_KEY_ID ||
-        'rzp_live_U20h2abCkEGZBi';
-
-      const rzp = new (window as any).Razorpay({
-        key: razorpayKeyId,
-        amount: paymentData.amount,
-        currency: paymentData.currency || 'INR',
-        name: 'E-Shopy Carrier',
-        description: `Carrier #${booking.bookingCode} (${booking.vehicleLabel})`,
-        order_id: paymentData.orderId || paymentData.razorpayOrderId,
-        prefill: {
-          name: pickup.name,
-          email: user?.email || `${pickup.phone}@customer.eshopy.biz`,
-          contact: pickup.phone,
+      await launchCarrierRazorpayCheckout({
+        booking,
+        gatewayConfig,
+        userEmail: user?.email,
+        onSuccess: async () => {
+          await queryClient.invalidateQueries({ queryKey: ['my-carrier-orders'] });
+          setIsSubmitting(false);
+          navigate(`/carrier/${booking.bookingCode}`);
         },
-        theme: { color: '#FF7900' },
-        handler: async (response: {
-          razorpay_payment_id: string;
-          razorpay_order_id: string;
-          razorpay_signature: string;
-        }) => {
-          try {
-            await api.post('/payments/verify', {
-              gateway: 'razorpay',
-              orderId: bookingId,
-              razorpay_order_id: response.razorpay_order_id,
-              razorpay_payment_id: response.razorpay_payment_id,
-              razorpay_signature: response.razorpay_signature,
-            });
-            queryClient.invalidateQueries({ queryKey: ['my-carrier-orders'] });
-            navigate(`/carrier/${booking.bookingCode}`);
-          } catch (err: any) {
-            setFormError(
-              err.response?.data?.error?.message ||
-                'Payment verification failed. Check My Shipments to retry.',
-            );
-            setIsSubmitting(false);
-          }
+        onError: (msg) => {
+          queryClient.invalidateQueries({ queryKey: ['my-carrier-orders'] });
+          setFormError(msg);
+          setIsSubmitting(false);
         },
-        modal: {
-          ondismiss: () => {
-            setIsSubmitting(false);
-            setFormError('Razorpay checkout closed before payment completed.');
-          },
+        onDismiss: () => {
+          queryClient.invalidateQueries({ queryKey: ['my-carrier-orders'] });
+          setIsSubmitting(false);
+          setFormError('Payment was cancelled before completion. Complete payment below or cancel the draft.');
         },
       });
-
-      rzp.open();
     } catch (err: any) {
+      if (err?.response?.data?.error?.code === 'PENDING_PAYMENT_EXISTS') {
+        queryClient.invalidateQueries({ queryKey: ['my-carrier-orders'] });
+      }
       setFormError(
         err.response?.data?.error?.message ||
           err.message ||
           'Could not create Carrier booking.',
       );
       setIsSubmitting(false);
+    }
+  };
+
+  const handleResumePendingPayment = async (booking: CarrierOrder) => {
+    const targetId = booking.id || booking.bookingCode;
+    setFormError(null);
+    setResumingPaymentId(targetId);
+    try {
+      await launchCarrierRazorpayCheckout({
+        booking,
+        gatewayConfig,
+        userEmail: user?.email,
+        onSuccess: async () => {
+          await queryClient.invalidateQueries({ queryKey: ['my-carrier-orders'] });
+          setResumingPaymentId(null);
+          navigate(`/carrier/${booking.bookingCode}`);
+        },
+        onError: (msg) => {
+          queryClient.invalidateQueries({ queryKey: ['my-carrier-orders'] });
+          setFormError(msg);
+          setResumingPaymentId(null);
+        },
+        onDismiss: () => {
+          queryClient.invalidateQueries({ queryKey: ['my-carrier-orders'] });
+          setResumingPaymentId(null);
+          setFormError('Razorpay checkout closed. Tap Pay Now whenever ready to dispatch.');
+        },
+      });
+    } catch (err: any) {
+      setFormError(err?.response?.data?.error?.message || err?.message || 'Could not reopen payment.');
+      setResumingPaymentId(null);
+    }
+  };
+
+  const handleCancelPendingDraft = async (booking: CarrierOrder) => {
+    const targetId = booking.id || booking.bookingCode;
+    setFormError(null);
+    setCancellingDraftId(targetId);
+    try {
+      await api.post(`/carrier/orders/${booking.bookingCode}/cancel`, {
+        reason: 'Payment abandoned / cancelled by sender',
+      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['my-carrier-orders'] }),
+        queryClient.invalidateQueries({ queryKey: ['my-wallet-balance'] }),
+      ]);
+    } catch (err: any) {
+      setFormError(err?.response?.data?.error?.message || 'Could not cancel pending booking.');
+    } finally {
+      setCancellingDraftId(null);
     }
   };
 
@@ -1678,14 +1685,94 @@ export default function CarrierPage() {
               <Tab label="Book Carrier" />
               <Tab
                 label={
-                  myShipments.length > 0
-                    ? `My Shipments (${myShipments.length})`
+                  confirmedShipments.length > 0
+                    ? `My Shipments (${confirmedShipments.length})`
                     : 'My Shipments'
                 }
               />
             </Tabs>
           </Paper>
         </Stack>
+
+        {pendingPaymentShipments.length > 0 && (
+          <Stack spacing={1.25} sx={{ mb: 2 }}>
+            {pendingPaymentShipments.map((pending) => {
+              const targetId = pending.id || pending.bookingCode;
+              const isPaying = resumingPaymentId === targetId;
+              const isCancelling = cancellingDraftId === targetId;
+              return (
+                <Paper
+                  key={targetId}
+                  elevation={0}
+                  sx={{
+                    p: 2,
+                    borderRadius: '10px',
+                    border: '1.5px solid #F59E0B',
+                    bgcolor: isLight ? '#FFFBEB' : 'rgba(245, 158, 11, 0.1)',
+                  }}
+                >
+                  <Stack
+                    direction={{ xs: 'column', sm: 'row' }}
+                    justifyContent="space-between"
+                    alignItems={{ xs: 'flex-start', sm: 'center' }}
+                    spacing={1.5}
+                  >
+                    <Box sx={{ minWidth: 0 }}>
+                      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+                        <Chip
+                          size="small"
+                          color="warning"
+                          label="Payment Pending (Not Dispatched)"
+                          sx={{ fontWeight: 800, height: 22 }}
+                        />
+                        <Typography variant="subtitle2" fontWeight={800}>
+                          #{pending.bookingCode} · {pending.vehicleLabel}
+                        </Typography>
+                      </Stack>
+                      <Typography variant="body2" sx={{ fontWeight: 600, mt: 0.5 }}>
+                        {pending.packageInfo?.description || 'Carrier Parcel'} ·{' '}
+                        {pending.pickupLocation?.city} → {pending.dropLocation?.city}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary" display="block">
+                        Complete payment to confirm this booking and assign the nearest rider.
+                      </Typography>
+                    </Box>
+
+                    <Stack direction="row" spacing={1} alignItems="center" sx={{ flexShrink: 0, width: { xs: '100%', sm: 'auto' } }}>
+                      <Button
+                        variant="outlined"
+                        color="error"
+                        size="small"
+                        disabled={isPaying || isCancelling}
+                        onClick={() => void handleCancelPendingDraft(pending)}
+                        sx={{ fontWeight: 700, textTransform: 'none' }}
+                      >
+                        {isCancelling ? 'Cancelling...' : 'Cancel Draft'}
+                      </Button>
+                      <Button
+                        variant="contained"
+                        size="small"
+                        disabled={isPaying || isCancelling}
+                        onClick={() => void handleResumePendingPayment(pending)}
+                        sx={{
+                          bgcolor: '#FF7900',
+                          color: '#FFFFFF',
+                          fontWeight: 800,
+                          textTransform: 'none',
+                          '&:hover': { bgcolor: '#E85D04' },
+                        }}
+                      >
+                        {isPaying
+                          ? 'Opening Razorpay...'
+                          : `Pay ${formatRupees(pending.pricing?.gatewayAmountPaise ?? pending.pricing?.grandTotalPaise ?? 0)} Now`}
+                      </Button>
+                    </Stack>
+                  </Stack>
+                </Paper>
+              );
+            })}
+          </Stack>
+        )}
 
         {tab === 0 ? (
           isMobile ? (
@@ -2267,7 +2354,7 @@ export default function CarrierPage() {
               <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}>
                 <CircularProgress />
               </Box>
-            ) : myShipments.length === 0 ? (
+            ) : confirmedShipments.length === 0 ? (
               <Paper
                 elevation={0}
                 sx={{
@@ -2280,7 +2367,7 @@ export default function CarrierPage() {
               >
                 <ParcelIcon sx={{ fontSize: 42, color: '#94A3B8', mb: 1 }} />
                 <Typography variant="h6" fontWeight={800} sx={{ mb: 0.75 }}>
-                  No Carrier bookings yet
+                  No confirmed Carrier bookings yet
                 </Typography>
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
                   Send a gift, parcel, or bulk box using Two-Wheeler, Auto, Car, Van, or Mini Truck.
@@ -2301,11 +2388,11 @@ export default function CarrierPage() {
                     Refresh
                   </Button>
                 </Stack>
-                {myShipments.map((item) => {
+                {confirmedShipments.map((item) => {
                   const chip = statusChipProps(item.status);
                   return (
                     <Paper
-                      key={item.id}
+                      key={item.id || item.bookingCode}
                       elevation={0}
                       sx={{
                         p: 2,
@@ -2329,11 +2416,11 @@ export default function CarrierPage() {
                             <Chip size="small" variant="outlined" label={item.vehicleLabel} sx={{ fontWeight: 700 }} />
                           </Stack>
                           <Typography variant="body2" sx={{ fontWeight: 700, mt: 0.75 }}>
-                            {item.packageInfo.description} ({item.distanceKm} km)
+                            {item.packageInfo?.description || 'Carrier Parcel'} ({item.distanceKm} km)
                           </Typography>
                           <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.3 }}>
-                            From: {item.pickupLocation.city} ({item.pickupLocation.pincode}) → To:{' '}
-                            {item.dropLocation.name} ({item.dropLocation.city} {item.dropLocation.pincode})
+                            From: {item.pickupLocation?.city} ({item.pickupLocation?.pincode}) → To:{' '}
+                            {item.dropLocation?.name} ({item.dropLocation?.city} {item.dropLocation?.pincode})
                           </Typography>
                           {item.deliveryDetails?.partnerName && (
                             <Typography variant="caption" sx={{ color: '#10B981', fontWeight: 700, display: 'block', mt: 0.3 }}>
@@ -2344,7 +2431,7 @@ export default function CarrierPage() {
 
                         <Stack direction="row" spacing={1.5} alignItems="center" sx={{ flexShrink: 0 }}>
                           <Typography variant="subtitle1" fontWeight={900} sx={{ color: '#FF7900', fontVariantNumeric: 'tabular-nums' }}>
-                            {formatRupees(item.pricing.grandTotalPaise)}
+                            {formatRupees(item.pricing?.grandTotalPaise ?? 0)}
                           </Typography>
                           <Button
                             variant="contained"

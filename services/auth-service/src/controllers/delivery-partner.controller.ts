@@ -1119,6 +1119,62 @@ export async function updateDeliveryAvailability(req: Request, res: Response): P
 }
 
 /**
+ * POST /api/v1/delivery/me/heartbeat
+ * Lightweight keep-alive ping sent while rider is online so stationary GPS doesn't cause stale offline sweep.
+ */
+export async function heartbeatDeliveryPartner(req: Request, res: Response): Promise<void> {
+  try {
+    if (req.user?.role !== 'delivery_partner') {
+      res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'Delivery partner access required.' },
+      });
+      return;
+    }
+
+    const lat = Number(req.body?.lat);
+    const lng = Number(req.body?.lng);
+    const hasCoords =
+      req.body?.lat !== undefined &&
+      req.body?.lng !== undefined &&
+      !Number.isNaN(lat) &&
+      !Number.isNaN(lng);
+
+    const existingForSession = await DeliveryPartner.findById(req.user.userId).select('activeSessionId availabilityStatus');
+    if (!existingForSession) {
+      res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Delivery partner not found.' },
+      });
+      return;
+    }
+    if (!assertValidPartnerSession(existingForSession, req, res)) return;
+
+    const now = new Date();
+    const setFields: Record<string, unknown> = { lastActiveAt: now };
+    if (hasCoords) {
+      setFields.currentLocation = {
+        lat,
+        lng,
+        formattedAddress: req.body?.formattedAddress || undefined,
+        updatedAt: now.toISOString(),
+      };
+    }
+
+    const updated = await DeliveryPartner.findByIdAndUpdate(
+      req.user.userId,
+      { $set: setFields },
+      { new: true },
+    );
+
+    res.json({ success: true, data: updated ? updated.toJSON() : { lastActiveAt: now.toISOString() } });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Heartbeat failed.';
+    res.status(500).json({ success: false, error: { code: 'HEARTBEAT_FAILED', message } });
+  }
+}
+
+/**
  * POST /api/v1/delivery/me/location
  */
 export async function updateDeliveryLocation(req: Request, res: Response): Promise<void> {

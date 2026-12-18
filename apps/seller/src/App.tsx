@@ -5,6 +5,7 @@ import CssBaseline from '@mui/material/CssBaseline';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { sellerTheme } from './styles/theme';
 import { useSellerAuthStore } from './store/auth.store';
+import ErrorBoundary from './components/ErrorBoundary';
 
 import SellerLayout from './layouts/SellerLayout';
 import DashboardPage from './pages/DashboardPage';
@@ -20,6 +21,10 @@ const queryClient = new QueryClient({
     queries: {
       refetchOnWindowFocus: false,
       retry: 1,
+      throwOnError: false,
+    },
+    mutations: {
+      retry: false,
     },
   },
 });
@@ -47,11 +52,12 @@ function GuestRoute({ children }: { children?: React.ReactNode }) {
 
 export default function App() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <ThemeProvider theme={sellerTheme}>
-        <CssBaseline />
-        <BrowserRouter>
-          <Routes>
+    <ErrorBoundary>
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider theme={sellerTheme}>
+          <CssBaseline />
+          <BrowserRouter>
+            <Routes>
             {/* Guest-only Auth Routes: Logged-in sellers are redirected away */}
             <Route element={<GuestRoute />}>
               <Route path="/register" element={<RegisterSellerPage />} />
@@ -74,11 +80,12 @@ export default function App() {
               <Route path="profile" element={<ProfilePage />} />
             </Route>
 
-            {/* Catch-all */}
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </BrowserRouter>
-      </ThemeProvider>
-    </QueryClientProvider>
+              {/* Catch-all */}
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </BrowserRouter>
+        </ThemeProvider>
+      </QueryClientProvider>
+    </ErrorBoundary>
   );
 }

@@ -146,8 +146,11 @@ export interface ProductVariant {
   id: string;
   sku: string;
   attributes: ProductAttribute[];
+  specifications?: ProductAttribute[];
   stock: number;
+  mrpOverride?: number | null;
   sellingPriceOverride?: number | null;
+  images?: string[];
 }
 
 // Public product (what customers see)

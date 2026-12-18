@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect, useRef, type FormEvent } from 'react';
 import { Outlet, useNavigate, useLocation, Link as RouterLink } from 'react-router';
+import ErrorBoundary from '../components/ErrorBoundary.tsx';
 import {
   AppBar, Toolbar, IconButton, Typography, InputBase, Badge,
   Box, Drawer, List, ListItem, ListItemText, ListItemButton,
@@ -1231,17 +1232,19 @@ export default function StorefrontLayout() {
                 await queryClient.refetchQueries({ type: 'active' });
               }}
             >
-              <Outlet />
+              <ErrorBoundary key={location.pathname}>
+                <Outlet />
+              </ErrorBoundary>
             </PullToRefreshContainer>
           ) : (
-            <Outlet />
+            <ErrorBoundary key={location.pathname}>
+              <Outlet />
+            </ErrorBoundary>
           )}
         </Box>
-        {/* Global Footer inside scrollable main container for mobile non-split pages (web browser only) */}
-        {isMobile && !layoutStyles.isSplitMobile && !nativeApp && <Footer />}
       </Box>
 
-      {/* Global Footer on Desktop (web browser only) */}
+      {/* Global Footer on Desktop only (Mobile uses the More bottom sheet like native app) */}
       {!isMobile && !nativeApp && <Footer />}
 
       {/* ---- Mobile Native Bottom App Bar (Android / iOS feel) ---- */}

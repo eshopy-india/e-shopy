@@ -30,6 +30,8 @@ import {
 } from '@mui/icons-material';
 import type { CarrierOrder, CarrierOrderStatus } from '@ornate/types';
 import api from '../api/client';
+import { useAuthStore } from '../store/auth.store';
+import { launchCarrierRazorpayCheckout } from '../utils/carrierPayment';
 import PageBreadcrumbs from '../components/PageBreadcrumbs';
 import CarrierRouteMap from '../components/CarrierRouteMap';
 
@@ -79,6 +81,9 @@ export default function CarrierTrackingPage() {
   const queryClient = useQueryClient();
 
   const [cancelOpen, setCancelOpen] = useState(false);
+  const [isPayingPending, setIsPayingPending] = useState(false);
+  const [paymentError, setPaymentError] = useState<string | null>(null);
+  const user = useAuthStore((s) => s.user);
 
   const {
     data: booking,
@@ -136,12 +141,42 @@ export default function CarrierTrackingPage() {
 
   const stageIdx = resolveStageIndex(booking.status);
   const showPickupOtpToSender =
+    booking.status !== 'payment_pending' &&
     Boolean(booking.pickupOtp) &&
     !booking.pickupOtpVerified &&
     !['cancelled', 'delivered', 'failed'].includes(booking.status);
   const canCancel = ['payment_pending', 'searching_rider', 'rider_assigned', 'rider_accepted', 'arrived_pickup'].includes(
     booking.status,
   );
+
+  const handleCompletePendingPayment = async () => {
+    setPaymentError(null);
+    setIsPayingPending(true);
+    try {
+      await launchCarrierRazorpayCheckout({
+        booking,
+        userEmail: user?.email,
+        onSuccess: async () => {
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ['carrier-order-detail', id] }),
+            queryClient.invalidateQueries({ queryKey: ['my-carrier-orders'] }),
+          ]);
+          setIsPayingPending(false);
+        },
+        onError: (msg) => {
+          setPaymentError(msg);
+          setIsPayingPending(false);
+        },
+        onDismiss: () => {
+          setPaymentError('Razorpay checkout closed before completing payment.');
+          setIsPayingPending(false);
+        },
+      });
+    } catch (err: any) {
+      setPaymentError(err?.response?.data?.error?.message || err?.message || 'Unable to start payment.');
+      setIsPayingPending(false);
+    }
+  };
 
   return (
     <Box sx={{ bgcolor: subtleBg, minHeight: '85vh', py: { xs: 2, md: 3.5 } }}>
@@ -208,8 +243,68 @@ export default function CarrierTrackingPage() {
           </Stack>
         </Stack>
 
+        {booking.status === 'payment_pending' && (
+          <Paper
+            elevation={0}
+            sx={{
+              p: 2.25,
+              mb: 2.5,
+              border: '1.5px solid #F59E0B',
+              bgcolor: isLight ? '#FFFBEB' : 'rgba(245, 158, 11, 0.1)',
+              borderRadius: '10px',
+            }}
+          >
+            <Stack
+              direction={{ xs: 'column', sm: 'row' }}
+              justifyContent="space-between"
+              alignItems={{ xs: 'flex-start', sm: 'center' }}
+              spacing={1.5}
+            >
+              <Box>
+                <Typography variant="subtitle1" fontWeight={800} sx={{ color: '#B45309' }}>
+                  Payment Incomplete — Booking Not Dispatched Yet
+                </Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ mt: 0.35 }}>
+                  Finish paying the remaining{' '}
+                  <strong>
+                    {formatRupees(booking.pricing?.gatewayAmountPaise ?? booking.pricing?.grandTotalPaise ?? 0)}
+                  </strong>{' '}
+                  to assign the nearest {booking.vehicleLabel} rider.
+                </Typography>
+                {paymentError && (
+                  <Typography variant="caption" color="error" fontWeight={700} display="block" sx={{ mt: 0.5 }}>
+                    {paymentError}
+                  </Typography>
+                )}
+              </Box>
+              <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
+                <Button
+                  variant="outlined"
+                  color="error"
+                  size="small"
+                  disabled={isPayingPending}
+                  onClick={() => setCancelOpen(true)}
+                >
+                  Cancel Draft
+                </Button>
+                <Button
+                  variant="contained"
+                  size="small"
+                  disabled={isPayingPending}
+                  onClick={() => void handleCompletePendingPayment()}
+                  sx={{ bgcolor: '#FF7900', fontWeight: 800, '&:hover': { bgcolor: '#E85D04' } }}
+                >
+                  {isPayingPending
+                    ? 'Opening Razorpay...'
+                    : `Pay ${formatRupees(booking.pricing?.gatewayAmountPaise ?? booking.pricing?.grandTotalPaise ?? 0)} Now`}
+                </Button>
+              </Stack>
+            </Stack>
+          </Paper>
+        )}
+
         {/* 6-Stage Progress Stepper */}
-        {booking.status !== 'cancelled' && booking.status !== 'failed' && (
+        {booking.status !== 'cancelled' && booking.status !== 'failed' && booking.status !== 'payment_pending' && (
           <Paper
             elevation={0}
             sx={{

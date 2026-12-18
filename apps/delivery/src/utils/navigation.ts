@@ -224,6 +224,28 @@ export async function geocodeStopAddress(
           return point;
         }
       }
+      // Secondary fallback: Photon
+      const pResp = await fetch(
+        `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&limit=1`,
+        { signal },
+      );
+      if (pResp.ok) {
+        const pJson = (await pResp.json()) as {
+          features?: Array<{ geometry?: { coordinates?: [number, number] }; properties?: { type?: string } }>;
+        };
+        const feat = pJson?.features?.[0];
+        const coords = feat?.geometry?.coordinates;
+        if (Array.isArray(coords) && coords.length >= 2) {
+          const lng = Number(coords[0]);
+          const lat = Number(coords[1]);
+          const inIndiaBox = lat >= 6 && lat <= 38 && lng >= 68 && lng <= 98;
+          if (inIndiaBox && !isBroadCountryCentroid(lat, lng) && feat?.properties?.type !== 'country') {
+            const point = { lat, lng };
+            geocodeCache.set(query, point);
+            return point;
+          }
+        }
+      }
     } catch {
       if (signal.aborted) return null;
     }
