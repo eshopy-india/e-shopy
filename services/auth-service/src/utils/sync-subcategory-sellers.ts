@@ -19,7 +19,7 @@ export async function syncAllSubcategorySellerAssignments(catalogDb: any): Promi
   try {
     const [activeSellers, subcategories] = await Promise.all([
       Seller.find({ isActive: true, status: 'active' })
-        .select('sellerId storeId name categoryId subcategoryId subcategoryIds assignAllSubcategories')
+        .select('sellerId storeId name categoryId categoryIds subcategoryId subcategoryIds assignAllSubcategories')
         .lean(),
       catalogDb
         .collection('categories')
@@ -36,7 +36,12 @@ export async function syncAllSubcategorySellerAssignments(catalogDb: any): Promi
       const matched = activeSellers.filter((s: any) => {
         if (s.subcategoryId && String(s.subcategoryId) === subId) return true;
         if (Array.isArray(s.subcategoryIds) && s.subcategoryIds.map(String).includes(subId)) return true;
-        if (Boolean(s.assignAllSubcategories) && parentId && String(s.categoryId) === parentId) return true;
+        if (
+          Boolean(s.assignAllSubcategories) &&
+          parentId &&
+          (String(s.categoryId) === parentId ||
+            (Array.isArray(s.categoryIds) && s.categoryIds.map(String).includes(parentId)))
+        ) return true;
         return false;
       });
 

@@ -42,8 +42,11 @@ const registerSchema = z.object({
   mobileNumber: z.string().trim().min(10, 'Valid 10-digit mobile number is required.'),
   email: z.string().trim().email('Invalid email address.').optional().or(z.literal('')),
   password: z.string().min(6, 'Password must be at least 6 characters.'),
+  partnerProgram: z.enum(['rider', 'vaygo']).optional().default('rider'),
   vehicleType: z.enum(VEHICLE_TYPES).default('bike'),
+  vehicleModel: z.string().trim().optional(),
   vehicleNumber: z.string().trim().min(2, 'Vehicle registration number is required.'),
+  commercialPermitNumber: z.string().trim().optional(),
   city: z.string().trim().min(2, 'City is required.'),
   state: z.string().trim().min(2, 'State is required.'),
   pincode: z.string().trim().min(4, 'Pincode is required.'),
@@ -216,13 +219,18 @@ export async function registerDeliveryPartner(req: Request, res: Response): Prom
 
     const partner = new DeliveryPartner({
       partnerId,
+      partnerProgram: data.partnerProgram || 'rider',
       name: data.name,
       email: cleanEmail,
       mobileNumber: cleanMobile,
       passwordHash,
       role: 'delivery_partner',
       vehicleType: data.vehicleType,
+      vehicleModel: data.vehicleModel || undefined,
       vehicleNumber: data.vehicleNumber.toUpperCase(),
+      commercialPermitNumber: data.commercialPermitNumber
+        ? data.commercialPermitNumber.toUpperCase()
+        : undefined,
       city: data.city,
       state: data.state,
       pincode: data.pincode,
@@ -1294,20 +1302,39 @@ export async function adminListDeliveryPartners(req: Request, res: Response): Pr
     const availability = String(req.query.availability || '').trim();
     const kycStatus = String(req.query.kycStatus || '').trim();
     const vehicleType = String(req.query.vehicleType || '').trim();
+    const partnerProgram = String(req.query.partnerProgram || '').trim();
     const dateRange = buildDateRangeCondition(req.query.dateFrom, req.query.dateTo);
 
     const filter: Record<string, unknown> = {};
+    const andClauses: Record<string, unknown>[] = [];
     if (search) {
       const regex = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-      filter.$or = [
-        { partnerId: regex },
-        { name: regex },
-        { mobileNumber: regex },
-        { email: regex },
-        { vehicleNumber: regex },
-        { city: regex },
-        { pincode: regex },
-      ];
+      andClauses.push({
+        $or: [
+          { partnerId: regex },
+          { name: regex },
+          { mobileNumber: regex },
+          { email: regex },
+          { vehicleNumber: regex },
+          { vehicleModel: regex },
+          { city: regex },
+          { pincode: regex },
+        ],
+      });
+    }
+    if (partnerProgram === 'vaygo') {
+      andClauses.push({ partnerProgram: 'vaygo' });
+    } else if (partnerProgram === 'rider') {
+      andClauses.push({
+        $or: [
+          { partnerProgram: 'rider' },
+          { partnerProgram: { $exists: false } },
+          { partnerProgram: null },
+        ],
+      });
+    }
+    if (andClauses.length > 0) {
+      filter.$and = andClauses;
     }
     if (status && status !== 'all') filter.status = status;
     if (availability && availability !== 'all') filter.availabilityStatus = availability;

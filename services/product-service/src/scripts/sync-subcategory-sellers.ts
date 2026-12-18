@@ -37,6 +37,7 @@ async function syncDatabase(label: string, uri: string): Promise<void> {
               storeId: 1,
               name: 1,
               categoryId: 1,
+              categoryIds: 1,
               subcategoryId: 1,
               subcategoryIds: 1,
               assignAllSubcategories: 1,
@@ -60,7 +61,12 @@ async function syncDatabase(label: string, uri: string): Promise<void> {
       const matched = activeSellers.filter((s: any) => {
         if (s.subcategoryId && String(s.subcategoryId) === subId) return true;
         if (Array.isArray(s.subcategoryIds) && s.subcategoryIds.map(String).includes(subId)) return true;
-        if (Boolean(s.assignAllSubcategories) && parentId && String(s.categoryId) === parentId) return true;
+        if (
+          Boolean(s.assignAllSubcategories) &&
+          parentId &&
+          (String(s.categoryId) === parentId ||
+            (Array.isArray(s.categoryIds) && s.categoryIds.map(String).includes(parentId)))
+        ) return true;
         return false;
       });
 

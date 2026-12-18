@@ -288,7 +288,7 @@ export async function createCarrierBooking(
     if (!userId) {
       res.status(401).json({
         success: false,
-        error: { code: 'UNAUTHORIZED', message: 'Please sign in to book E-Shopy Carrier.' },
+        error: { code: 'UNAUTHORIZED', message: 'Please sign in to book E-Shopy VayGo.' },
       });
       return;
     }
@@ -307,7 +307,7 @@ export async function createCarrierBooking(
         data: { ...existingPending, id: String(existingPending._id) },
         error: {
           code: 'PENDING_PAYMENT_EXISTS',
-          message: `You already have an unpaid Carrier booking (#${existingPending.bookingCode}). Complete its payment or cancel it first.`,
+          message: `You already have an unpaid VayGo booking (#${existingPending.bookingCode}). Complete its payment or cancel it first.`,
         },
       });
       return;
@@ -325,7 +325,7 @@ export async function createCarrierBooking(
     if (!isCarrierVehicleKey(vehicleKey)) {
       res.status(422).json({
         success: false,
-        error: { code: 'INVALID_VEHICLE', message: 'Select a valid Carrier vehicle type.' },
+        error: { code: 'INVALID_VEHICLE', message: 'Select a valid VayGo vehicle type.' },
       });
       return;
     }
@@ -335,7 +335,7 @@ export async function createCarrierBooking(
         success: false,
         error: {
           code: 'PAYMENT_METHOD_NOT_SUPPORTED',
-          message: 'E-Shopy Carrier supports Online (Razorpay) and Wallet payments only.',
+          message: 'E-Shopy VayGo supports Online (Razorpay) and Wallet payments only.',
         },
       });
       return;
@@ -453,7 +453,7 @@ export async function createCarrierBooking(
                 balanceAfterRupees: Number((newBal / 100).toFixed(2)),
                 status: 'success',
                 referenceId: bookingCode,
-                description: `Payment for E-Shopy Carrier #${bookingCode}`,
+                description: `Payment for E-Shopy VayGo #${bookingCode}`,
                 metadata: { bookingCode },
                 createdAt: new Date(),
                 updatedAt: new Date(),

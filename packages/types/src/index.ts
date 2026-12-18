@@ -14,7 +14,8 @@ export type UserRole =
   | 'super_admin'
   | 'seller'
   | 'store'
-  | 'delivery_partner';
+  | 'delivery_partner'
+  | 'taxi_partner';
 
 export interface JwtPayload {
   userId: string;
@@ -23,8 +24,10 @@ export interface JwtPayload {
   sellerId?: string;
   storeId?: string;
   deliveryPartnerId?: string;
+  taxiPartnerId?: string;
   sessionId?: string;
   categoryId?: string;
+  categoryIds?: string[];
   subcategoryId?: string;
   subcategoryIds?: string[];
   assignAllSubcategories?: boolean;
@@ -644,6 +647,9 @@ export interface SellerProfile {
   categoryId: string;
   categoryName: string;
   categorySlug?: string;
+  categoryIds?: string[];
+  categoryNames?: string[];
+  categorySlugs?: string[];
   subcategoryId?: string;
   subcategoryName?: string;
   subcategorySlug?: string;
@@ -804,15 +810,20 @@ export interface DeliveryBankDetails {
   upiId?: string;
 }
 
+export type PartnerProgramType = 'rider' | 'vaygo';
+
 export interface DeliveryPartnerProfile {
   id: string;
   partnerId: string;
+  partnerProgram?: PartnerProgramType;
   name: string;
   email: string;
   mobileNumber: string;
   role: 'delivery_partner';
   vehicleType: DeliveryVehicleType;
+  vehicleModel?: string;
   vehicleNumber: string;
+  commercialPermitNumber?: string;
   city: string;
   state: string;
   pincode: string;
@@ -1468,7 +1479,53 @@ export interface CommissionOverviewTreeResponse {
   nodes: CommissionOverviewNode[];
 }
 
-// ---- E-Shopy Carrier (On-Demand Parcel & Goods Logistics) ----
+export type TaxiVehicleType =
+  | 'auto'
+  | 'bike_taxi'
+  | 'hatchback'
+  | 'sedan'
+  | 'suv'
+  | 'luxury';
+
+export interface TaxiPartnerKycDocuments {
+  drivingLicenseNumber?: string;
+  drivingLicenseUrl?: string;
+  vehicleRcUrl?: string;
+  idProofUrl?: string;
+  profilePhotoUrl?: string;
+  permitUrl?: string;
+}
+
+export interface TaxiPartnerProfile {
+  id: string;
+  partnerId: string;
+  name: string;
+  email: string;
+  mobileNumber: string;
+  role: 'taxi_partner';
+  vehicleType: TaxiVehicleType;
+  vehicleModel?: string;
+  vehicleNumber: string;
+  commercialPermitNumber?: string;
+  city: string;
+  state: string;
+  pincode: string;
+  serviceAreas?: string[];
+  status: DeliveryPartnerStatus;
+  isActive: boolean;
+  kycStatus: DeliveryKycStatus;
+  kycRejectionReason?: string;
+  kycVerifiedAt?: string;
+  isKycComplete?: boolean;
+  currentLocation?: DeliveryGeoPoint;
+  kycDocuments?: TaxiPartnerKycDocuments;
+  rating: number;
+  totalTrips: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ---- E-Shopy VayGo (On-Demand Parcel & Goods Logistics) ----
 export type CarrierVehicleOptionKey =
   | 'two_wheeler'
   | 'three_wheeler'

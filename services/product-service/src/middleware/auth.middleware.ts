@@ -45,6 +45,7 @@ const ROLE_HIERARCHY: Record<UserRole, number> = {
   seller: 1,
   store: 1,
   delivery_partner: 1,
+  taxi_partner: 1,
   support: 2,
   catalog_manager: 3,
   inventory_manager: 4,

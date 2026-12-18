@@ -142,7 +142,7 @@ export default function AppPermissionsPrompt() {
           Enable Map &amp; App Permissions
         </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          E-Shopy uses your location for interactive pickup/drop maps, accurate delivery addresses, and nearby Carrier riders.
+          E-Shopy uses your location for interactive pickup/drop maps, accurate delivery addresses, and nearby VayGo riders.
         </Typography>
 
         <Stack spacing={1.25} sx={{ mb: 2 }}>
@@ -160,7 +160,7 @@ export default function AppPermissionsPrompt() {
                   Map &amp; GPS Location
                 </Typography>
                 <Typography variant="caption" color="text.secondary">
-                  Required for Pin on Map &amp; Carrier pickup
+                  Required for Pin on Map &amp; VayGo pickup
                 </Typography>
               </Box>
             </Stack>
@@ -184,7 +184,7 @@ export default function AppPermissionsPrompt() {
               <NotificationIcon sx={{ color: '#0EA5E9' }} />
               <Box>
                 <Typography variant="subtitle2" fontWeight={800}>
-                  Order &amp; Carrier Alerts
+                  Order &amp; VayGo Alerts
                 </Typography>
                 <Typography variant="caption" color="text.secondary">
                   Live rider arrival and dispatch status updates

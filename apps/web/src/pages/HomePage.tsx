@@ -431,11 +431,26 @@ export default function HomePage() {
                     </Typography>
                     <Typography variant="body2" sx={{ color: "#CBD5E1", mt: 0.5 }}>
                       {sponsorProduct?.pricing
-                        ? `Special Deal: Rs. ${(sponsorProduct.pricing.applicablePrice / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })} (Incl. GST)${sponsorProduct.pricing.savingsAmount > 0
-                          ? ` · Save Rs. ${(sponsorProduct.pricing.savingsAmount / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`
-                          : ""
-                        }`
-                        : "Special Deal: Rs. 25,990 (Incl. GST) · Save Rs. 9,000"}
+                        ? (() => {
+                            const sellPrice = sponsorProduct.pricing.sellingPrice ?? sponsorProduct.pricing.applicablePrice ?? 0;
+                            const mrpPrice = sponsorProduct.pricing.mrp ?? sellPrice;
+                            const saveAmt = Math.max(0, mrpPrice - sellPrice);
+                            return (
+                              <>
+                                Price: Rs. {(sellPrice / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}{" "}
+                                {mrpPrice > sellPrice && (
+                                  <Box component="span" sx={{ textDecoration: "line-through", color: "#94A3B8", mr: 0.5 }}>
+                                    Rs. {(mrpPrice / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+                                  </Box>
+                                )}
+                                (Incl. GST)
+                                {saveAmt > 0
+                                  ? ` · Save Rs. ${(saveAmt / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`
+                                  : ""}
+                              </>
+                            );
+                          })()
+                        : "Price: Rs. 28,990 (Incl. GST) · Save Rs. 6,000"}
                     </Typography>
                   </Box>
                 </Box>

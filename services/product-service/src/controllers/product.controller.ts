@@ -765,27 +765,33 @@ export async function getAdminProduct(req: Request, res: Response, next: NextFun
 
 function buildSellerProductScope(user?: {
   categoryId?: string;
+  categoryIds?: string[];
   subcategoryId?: string;
   subcategoryIds?: string[];
   assignAllSubcategories?: boolean;
 }): Record<string, unknown> {
   const categoryId = user?.categoryId;
+  const categoryIds = Array.isArray(user?.categoryIds) && user!.categoryIds.length > 0
+    ? user!.categoryIds.map((id) => String(id).trim()).filter(Boolean)
+    : categoryId
+      ? [String(categoryId).trim()]
+      : [];
   const subcategoryId = user?.subcategoryId;
   const subcategoryIds = Array.isArray(user?.subcategoryIds)
     ? user!.subcategoryIds.map((id) => String(id).trim()).filter(Boolean)
     : [];
   const assignAll = Boolean(user?.assignAllSubcategories);
 
-  if (assignAll && categoryId) {
-    const catMatch = mongoose.Types.ObjectId.isValid(categoryId)
-      ? { $in: [categoryId, new mongoose.Types.ObjectId(categoryId)] }
-      : categoryId;
+  if (assignAll && categoryIds.length > 0) {
+    const catMatches = categoryIds.flatMap((id) =>
+      mongoose.Types.ObjectId.isValid(id) ? [id, new mongoose.Types.ObjectId(id)] : [id],
+    );
     const subcatObjIds = subcategoryIds
       .filter((id) => mongoose.Types.ObjectId.isValid(id))
       .map((id) => new mongoose.Types.ObjectId(id));
     return {
       $or: [
-        { category: catMatch },
+        { category: { $in: catMatches } },
         ...(subcategoryIds.length > 0 ? [{ subcategoryId: { $in: subcategoryIds } }] : []),
         ...(subcatObjIds.length > 0 ? [{ subcategory: { $in: subcatObjIds } }] : []),
       ],
@@ -817,15 +823,15 @@ function buildSellerProductScope(user?: {
   }
 
   // Fallback for direct-category assignments
-  if (categoryId) {
-    const catMatch = mongoose.Types.ObjectId.isValid(categoryId)
-      ? { $in: [categoryId, new mongoose.Types.ObjectId(categoryId)] }
-      : categoryId;
+  if (categoryIds.length > 0) {
+    const catMatches = categoryIds.flatMap((id) =>
+      mongoose.Types.ObjectId.isValid(id) ? [id, new mongoose.Types.ObjectId(id)] : [id],
+    );
     return {
       $or: [
-        { category: catMatch },
-        { subcategoryId: String(categoryId) },
-        { subcategory: catMatch },
+        { category: { $in: catMatches } },
+        { subcategoryId: { $in: categoryIds } },
+        { subcategory: { $in: catMatches } },
       ],
     };
   }
@@ -840,10 +846,11 @@ function buildSellerProductScope(user?: {
 export async function sellerListProducts(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const categoryId = req.user?.categoryId;
+    const categoryIds = Array.isArray(req.user?.categoryIds) ? req.user!.categoryIds : [];
     const subcategoryId = req.user?.subcategoryId;
     const subcategoryIds = Array.isArray(req.user?.subcategoryIds) ? req.user!.subcategoryIds : [];
     const assignAll = Boolean(req.user?.assignAllSubcategories);
-    if (!categoryId && !subcategoryId && subcategoryIds.length === 0 && !assignAll) {
+    if (!categoryId && categoryIds.length === 0 && !subcategoryId && subcategoryIds.length === 0 && !assignAll) {
       res.status(400).json({ success: false, error: { code: 'CATEGORY_REQUIRED', message: 'Seller has no subcategory or category assigned.' } });
       return;
     }
@@ -900,10 +907,11 @@ export async function sellerListProducts(req: Request, res: Response, next: Next
 export async function sellerCreateProduct(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const categoryId = req.user?.categoryId;
+    const categoryIds = Array.isArray(req.user?.categoryIds) ? req.user!.categoryIds : [];
     const sellerId = req.user?.sellerId || req.user?.storeId;
     const userSubIds = Array.isArray(req.user?.subcategoryIds) ? req.user!.subcategoryIds : [];
     const assignAll = Boolean(req.user?.assignAllSubcategories);
-    if (!categoryId && !req.user?.subcategoryId && userSubIds.length === 0 && !assignAll) {
+    if (!categoryId && categoryIds.length === 0 && !req.user?.subcategoryId && userSubIds.length === 0 && !assignAll) {
       res.status(400).json({ success: false, error: { code: 'CATEGORY_REQUIRED', message: 'Seller has no subcategory or category assigned.' } });
       return;
     }
@@ -975,9 +983,7 @@ export async function sellerCreateProduct(req: Request, res: Response, next: Nex
       subcatDoc = await Category.findById(targetSubcatId).select('name parent');
       if (subcatDoc) {
         subcatName = subcatDoc.name;
-        if (!resolvedRootCatId) {
-          resolvedRootCatId = subcatDoc.parent ? subcatDoc.parent.toString() : subcatDoc._id.toString();
-        }
+        resolvedRootCatId = subcatDoc.parent ? subcatDoc.parent.toString() : subcatDoc._id.toString();
       }
     }
 
@@ -1254,6 +1260,7 @@ export async function getPublicSellerProducts(req: Request, res: Response, next:
     );
     const scopeFilter = buildSellerProductScope({
       categoryId: seller.categoryId ? String(seller.categoryId) : undefined,
+      categoryIds: Array.isArray(seller.categoryIds) ? seller.categoryIds.map(String) : undefined,
       subcategoryId: seller.subcategoryId ? String(seller.subcategoryId) : undefined,
       subcategoryIds: Array.isArray(seller.subcategoryIds) ? seller.subcategoryIds.map(String) : undefined,
       assignAllSubcategories: Boolean(seller.assignAllSubcategories),
@@ -1400,6 +1407,7 @@ export async function adminAutoAssignStock(req: Request, res: Response, next: Ne
       subcategoryIds: Array.isArray(seller.subcategoryIds) ? seller.subcategoryIds.map(String) : undefined,
       assignAllSubcategories: Boolean(seller.assignAllSubcategories),
       categoryId: seller.categoryId ? String(seller.categoryId) : null,
+      categoryIds: Array.isArray(seller.categoryIds) ? seller.categoryIds.map(String) : undefined,
       maxStockLimit: seller.maxStockLimit,
       currentStockTotal: seller.currentStockTotal,
     });

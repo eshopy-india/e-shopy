@@ -29,11 +29,11 @@ export default function ProductCard({ product }: ProductCardProps) {
   );
   const [isWishlisted, setIsWishlisted] = useState(false);
 
-  const applicablePrice = product.pricing?.applicablePrice ?? product.pricing?.sellingPrice ?? 0;
+  const applicablePrice = product.pricing?.sellingPrice ?? product.pricing?.applicablePrice ?? 0;
   const mrp = product.pricing?.mrp ?? applicablePrice;
   const hasDiscount = mrp > applicablePrice;
-  const savingsPercent = product.pricing?.savingsPercent ?? (hasDiscount ? Math.round(((mrp - applicablePrice) / mrp) * 100) : 0);
-  const isDeal = product.pricing?.dealActive;
+  const savingsPercent = hasDiscount ? Math.round(((mrp - applicablePrice) / mrp) * 100) : 0;
+  const isDeal = false;
   const isOutOfStock = (product.stock ?? 0) <= 0;
   const isLowStock = !isOutOfStock && product.stock > 0 && product.stock <= 5;
 

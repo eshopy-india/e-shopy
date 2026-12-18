@@ -30,6 +30,9 @@ export interface ISeller extends Document {
   categoryId: string;
   categoryName: string;
   categorySlug: string;
+  categoryIds?: string[];
+  categoryNames?: string[];
+  categorySlugs?: string[];
   subcategoryId?: string;
   subcategoryName?: string;
   subcategorySlug?: string;
@@ -87,6 +90,9 @@ const sellerSchema = new Schema<ISeller>(
     categoryId: { type: String, required: true, index: true },
     categoryName: { type: String, required: true, trim: true },
     categorySlug: { type: String, required: true, trim: true },
+    categoryIds: { type: [String], default: [], index: true },
+    categoryNames: { type: [String], default: [] },
+    categorySlugs: { type: [String], default: [] },
     subcategoryId: { type: String, trim: true, index: true },
     subcategoryName: { type: String, trim: true },
     subcategorySlug: { type: String, trim: true },
@@ -122,6 +128,15 @@ const sellerSchema = new Schema<ISeller>(
         ret.typeOfSeller = ret.typeOfSeller || ret.typeOfStore;
         ret.typeOfStore = ret.typeOfSeller;
         ret.assignAllSubcategories = Boolean(ret.assignAllSubcategories);
+        if (!Array.isArray(ret.categoryIds) || ret.categoryIds.length === 0) {
+          ret.categoryIds = ret.categoryId ? [String(ret.categoryId)] : [];
+        }
+        if (!Array.isArray(ret.categoryNames) || ret.categoryNames.length === 0) {
+          ret.categoryNames = ret.categoryName ? [String(ret.categoryName)] : [];
+        }
+        if (!Array.isArray(ret.categorySlugs) || ret.categorySlugs.length === 0) {
+          ret.categorySlugs = ret.categorySlug ? [String(ret.categorySlug)] : [];
+        }
         if (!Array.isArray(ret.subcategoryIds) || ret.subcategoryIds.length === 0) {
           ret.subcategoryIds = ret.subcategoryId ? [String(ret.subcategoryId)] : [];
         }

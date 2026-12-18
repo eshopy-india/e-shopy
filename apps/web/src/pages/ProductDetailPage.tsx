@@ -97,12 +97,12 @@ export default function ProductDetailPage() {
     );
   }
 
-  const applicablePrice = selectedVariant?.sellingPriceOverride ?? product.pricing?.applicablePrice ?? product.pricing?.sellingPrice ?? 0;
+  const applicablePrice = selectedVariant?.sellingPriceOverride ?? product.pricing?.sellingPrice ?? product.pricing?.applicablePrice ?? 0;
   const mrp = selectedVariant?.mrpOverride ?? product.pricing?.mrp ?? applicablePrice;
   const hasDiscount = mrp > applicablePrice;
   const savingsPercent = hasDiscount ? Math.round(((mrp - applicablePrice) / mrp) * 100) : 0;
   const savingsAmount = mrp - applicablePrice;
-  const isDeal = product.pricing?.dealActive;
+  const isDeal = false;
   const activeStock = selectedVariant ? (selectedVariant.stock ?? 0) : (product.stock ?? 0);
   const isOutOfStock = activeStock <= 0;
   const activeCartQty =

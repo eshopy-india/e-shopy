@@ -110,16 +110,12 @@ export default function ProductPreviewDialog({ open, onClose, product }: Product
         ]
       : baseImages;
 
-  const baseApplicable =
-    product.dealPricePaise && product.dealPricePaise > 0 && product.dealPricePaise < product.sellingPricePaise
-      ? product.dealPricePaise
-      : product.sellingPricePaise;
-  const applicablePrice = activeVariant?.sellingPriceOverridePaise ?? baseApplicable;
+  const applicablePrice = activeVariant?.sellingPriceOverridePaise ?? product.sellingPricePaise;
   const mrp = activeVariant?.mrpOverridePaise ?? product.mrpPaise;
   const hasDiscount = mrp > applicablePrice && applicablePrice > 0;
   const savingsAmount = hasDiscount ? mrp - applicablePrice : 0;
   const savingsPercent = hasDiscount ? Math.round((savingsAmount / mrp) * 100) : 0;
-  const isDeal = Boolean(!activeVariant?.sellingPriceOverridePaise && product.dealPricePaise && product.dealPricePaise > 0);
+  const isDeal = false;
   const activeStock = activeVariant ? activeVariant.stock : product.stock;
   const isOutOfStock = activeStock <= 0;
   const activeSku = activeVariant?.sku || product.sku || 'SKU-PREVIEW';

@@ -76,8 +76,8 @@ export async function launchCarrierRazorpayCheckout(
     key: razorpayKeyId,
     amount: paymentData.amount,
     currency: paymentData.currency || 'INR',
-    name: 'E-Shopy Carrier',
-    description: `Carrier #${booking.bookingCode} (${booking.vehicleLabel})`,
+    name: 'E-Shopy VayGo',
+    description: `VayGo #${booking.bookingCode} (${booking.vehicleLabel})`,
     order_id: paymentData.orderId || paymentData.razorpayOrderId,
     prefill: {
       name: booking.pickupLocation.name,
