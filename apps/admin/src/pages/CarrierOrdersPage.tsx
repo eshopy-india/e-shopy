@@ -322,11 +322,11 @@ export default function CarrierOrdersPage() {
           <Stack direction="row" spacing={1} alignItems="center">
             <CarrierIcon sx={{ color: '#FF7900', fontSize: 28 }} />
             <Typography variant="h4" fontWeight={900}>
-              E-Shopy Carrier Dispatch
+              E-Shopy VayGo Dispatch
             </Typography>
           </Stack>
           <Typography variant="body2" color="text.secondary" sx={{ mt: 0.35 }}>
-            Manage Porter-style parcel &amp; vehicle bookings, nearest-rider auto-assignment, and live trip status.
+            Manage E-Shopy VayGo parcel &amp; vehicle bookings, nearest-rider auto-assignment, and live trip status.
           </Typography>
         </Box>
 
@@ -368,7 +368,7 @@ export default function CarrierOrdersPage() {
           { label: 'Searching Rider', value: summary.searchingRider, color: '#d97706' },
           { label: 'Active In-Transit', value: summary.activeInTransit, color: '#0284c7' },
           { label: 'Delivered', value: summary.delivered, color: '#059669' },
-          { label: 'Carrier Revenue', value: formatRupees(summary.totalRevenuePaise), color: '#FF7900' },
+          { label: 'VayGo Revenue', value: formatRupees(summary.totalRevenuePaise), color: '#FF7900' },
         ].map((kpi) => (
           <Grid item xs={6} sm={4} md={2.4} key={kpi.label}>
             <Paper elevation={0} sx={{ p: 2, border: '1px solid #e2e8f0', borderRadius: 2 }}>
@@ -478,7 +478,7 @@ export default function CarrierOrdersPage() {
               <TableRow>
                 <TableCell colSpan={7} align="center" sx={{ py: 6 }}>
                   <Typography variant="body2" color="text.secondary">
-                    No Carrier orders match the active filters.
+                    No VayGo orders match the active filters.
                   </Typography>
                 </TableCell>
               </TableRow>
@@ -654,7 +654,7 @@ export default function CarrierOrdersPage() {
 
       {/* Details & Live Tracking Dialog */}
       <Dialog open={Boolean(detailTarget)} onClose={() => setDetailTarget(null)} fullWidth maxWidth="sm">
-        <DialogTitle fontWeight={800}>Carrier Waybill #{detailTarget?.bookingCode}</DialogTitle>
+        <DialogTitle fontWeight={800}>VayGo Waybill #{detailTarget?.bookingCode}</DialogTitle>
         <DialogContent dividers>
           {detailTarget && (
             <Stack spacing={1.75}>
@@ -732,9 +732,9 @@ export default function CarrierOrdersPage() {
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
             <FormControl fullWidth size="small">
-              <InputLabel>Carrier Status</InputLabel>
+              <InputLabel>VayGo Status</InputLabel>
               <Select
-                label="Carrier Status"
+                label="VayGo Status"
                 value={newStatus}
                 onChange={(e) => setNewStatus(e.target.value as CarrierOrderStatus)}
               >
@@ -768,7 +768,7 @@ export default function CarrierOrdersPage() {
 
       {/* Vehicle Fare Settings Dialog */}
       <Dialog open={settingsOpen} onClose={() => setSettingsOpen(false)} fullWidth maxWidth="md">
-        <DialogTitle fontWeight={800}>Carrier Vehicle Fare Settings (₹)</DialogTitle>
+        <DialogTitle fontWeight={800}>VayGo Vehicle Fare Settings (₹)</DialogTitle>
         <DialogContent dividers>
           {!draftRates ? (
             <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>

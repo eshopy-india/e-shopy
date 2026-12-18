@@ -90,6 +90,7 @@ export function signAccessToken(payload: {
   sellerId?: string;
   storeId?: string;
   deliveryPartnerId?: string;
+  taxiPartnerId?: string;
   sessionId?: string;
   categoryId?: string;
   subcategoryId?: string;

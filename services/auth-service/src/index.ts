@@ -14,6 +14,7 @@ import walletRoutes from './routes/wallet.routes.js';
 import sellerRoutes from './routes/seller.routes.js';
 import storeRoutes from './routes/store.routes.js';
 import deliveryPartnerRoutes from './routes/delivery-partner.routes.js';
+import taxiPartnerRoutes from './routes/taxi-partner.routes.js';
 import { ensureDefaultDeliveryAppRelease } from './models/app-release.model.js';
 import privacyRoutes from './routes/privacy.routes.js';
 import { requireAuth, requireRole } from './middleware/auth.middleware.js';
@@ -224,6 +225,10 @@ app.use(storeRoutes);
 // Delivery partner routes (registration, login, KYC, availability, admin fleet)
 app.use('/api/v1', deliveryPartnerRoutes);
 app.use(deliveryPartnerRoutes);
+
+// ODOO Taxi partner routes (registration, KYC, admin management)
+app.use('/api/v1', taxiPartnerRoutes);
+app.use(taxiPartnerRoutes);
 
 // DPDP Privacy & Data Deletion routes
 app.use('/api/v1', privacyRoutes);

@@ -678,7 +678,7 @@ export default function ActiveDeliveryPage() {
                 }}
               >
                 <Typography variant="caption" sx={{ fontWeight: 800, color: '#92400E', display: 'block', mb: 0.35 }}>
-                  CARRIER PARCEL DETAILS {assignment.carrierPackageInfo.isFragile ? '• FRAGILE' : ''}
+                  VAYGO PARCEL DETAILS {assignment.carrierPackageInfo.isFragile ? '• FRAGILE' : ''}
                 </Typography>
                 <Typography variant="body2" sx={{ fontWeight: 700, color: '#0F172A', fontSize: '0.82rem' }}>
                   {assignment.carrierPackageInfo.description} ({assignment.carrierPackageInfo.weightLabel})
@@ -1083,7 +1083,7 @@ export default function ActiveDeliveryPage() {
                     Collect Pickup OTP from Sender
                   </Typography>
                   <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1.25 }}>
-                    Ask {assignment.pickupLocation.name} for the 4-digit Pickup OTP shown in their E-Shopy Carrier app, then enter it below to unlock transit.
+                    Ask {assignment.pickupLocation.name} for the 4-digit Pickup OTP shown in their E-Shopy VayGo order screen, then enter it below to unlock transit.
                   </Typography>
                   <TextField
                     fullWidth

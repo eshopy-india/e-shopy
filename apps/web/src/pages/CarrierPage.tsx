@@ -510,7 +510,7 @@ export default function CarrierPage() {
     if (pendingPaymentShipments.length > 0) {
       const firstPending = pendingPaymentShipments[0];
       setFormError(
-        `Complete payment for your pending Carrier booking (#${firstPending.bookingCode}) or cancel it below before creating a new order.`,
+        `Complete payment for your pending VayGo booking (#${firstPending.bookingCode}) or cancel it below before creating a new order.`,
       );
       return;
     }
@@ -578,7 +578,7 @@ export default function CarrierPage() {
       setFormError(
         err.response?.data?.error?.message ||
           err.message ||
-          'Could not create Carrier booking.',
+          'Could not create VayGo booking.',
       );
       setIsSubmitting(false);
     }
@@ -702,7 +702,7 @@ export default function CarrierPage() {
   const surfaceBg = isLight ? '#FFFFFF' : '#111827';
   const subtleBg = isLight ? '#F5F6F7' : '#0B0F19';
   const inputWellBg = isLight ? '#F8FAFC' : '#0F172A';
-  const selectedVehicleLabel = VEHICLE_META.find((v) => v.key === selectedVehicle)?.label || 'Carrier';
+  const selectedVehicleLabel = VEHICLE_META.find((v) => v.key === selectedVehicle)?.label || 'VayGo';
 
   const wellFieldSx = {
     '& .MuiOutlinedInput-root': {
@@ -1468,7 +1468,7 @@ export default function CarrierPage() {
           </Typography>
         </Stack>
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
-          Pay securely via UPI, Cards, NetBanking (Razorpay) or E-Shopy Wallet. Cash on delivery is disabled for Carrier bookings.
+          Pay securely via UPI, Cards, NetBanking (Razorpay) or E-Shopy Wallet. Cash on delivery is disabled for VayGo bookings.
         </Typography>
 
         {isAuthenticated && (
@@ -1606,7 +1606,7 @@ export default function CarrierPage() {
         <PageBreadcrumbs
           items={[
             { label: 'Home', to: '/' },
-            { label: 'E-Shopy Carrier' },
+            { label: 'E-Shopy VayGo' },
           ]}
         />
 
@@ -1628,7 +1628,7 @@ export default function CarrierPage() {
                   letterSpacing: '-0.025em',
                 }}
               >
-                E-Shopy Carrier
+                E-Shopy VayGo
               </Typography>
               <Chip
                 size="small"
@@ -1682,7 +1682,7 @@ export default function CarrierPage() {
                 },
               }}
             >
-              <Tab label="Book Carrier" />
+              <Tab label="Book VayGo" />
               <Tab
                 label={
                   confirmedShipments.length > 0
@@ -1730,7 +1730,7 @@ export default function CarrierPage() {
                         </Typography>
                       </Stack>
                       <Typography variant="body2" sx={{ fontWeight: 600, mt: 0.5 }}>
-                        {pending.packageInfo?.description || 'Carrier Parcel'} ·{' '}
+                        {pending.packageInfo?.description || 'VayGo Parcel'} ·{' '}
                         {pending.pickupLocation?.city} → {pending.dropLocation?.city}
                       </Typography>
                       <Typography variant="caption" color="text.secondary" display="block">
@@ -2237,7 +2237,7 @@ export default function CarrierPage() {
                     <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
                       <Box>
                         <Typography variant="subtitle1" fontWeight={800}>
-                          2. Choose Carrier Vehicle
+                          2. Choose VayGo Vehicle
                         </Typography>
                         {!hasLiveQuote && (
                           <Typography variant="caption" color="text.secondary">
@@ -2341,12 +2341,12 @@ export default function CarrierPage() {
                 }}
               >
                 <Typography variant="h6" fontWeight={800} sx={{ mb: 1 }}>
-                  Sign in to view your Carrier shipments
+                  Sign in to view your VayGo shipments
                 </Typography>
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 2.5 }}>
                   Track live rider location, confirm pickup OTPs, and inspect delivery proof.
                 </Typography>
-                <Button variant="contained" onClick={() => navigate('/login?redirect=/carrier')}>
+                <Button variant="contained" onClick={() => navigate('/login?redirect=/vaygo')}>
                   Sign In
                 </Button>
               </Paper>
@@ -2367,13 +2367,13 @@ export default function CarrierPage() {
               >
                 <ParcelIcon sx={{ fontSize: 42, color: '#94A3B8', mb: 1 }} />
                 <Typography variant="h6" fontWeight={800} sx={{ mb: 0.75 }}>
-                  No confirmed Carrier bookings yet
+                  No confirmed VayGo bookings yet
                 </Typography>
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
                   Send a gift, parcel, or bulk box using Two-Wheeler, Auto, Car, Van, or Mini Truck.
                 </Typography>
                 <Button variant="contained" onClick={() => setTab(0)}>
-                  Book First Carrier
+                  Book First VayGo
                 </Button>
               </Paper>
             ) : (
@@ -2416,7 +2416,7 @@ export default function CarrierPage() {
                             <Chip size="small" variant="outlined" label={item.vehicleLabel} sx={{ fontWeight: 700 }} />
                           </Stack>
                           <Typography variant="body2" sx={{ fontWeight: 700, mt: 0.75 }}>
-                            {item.packageInfo?.description || 'Carrier Parcel'} ({item.distanceKm} km)
+                            {item.packageInfo?.description || 'VayGo Parcel'} ({item.distanceKm} km)
                           </Typography>
                           <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.3 }}>
                             From: {item.pickupLocation?.city} ({item.pickupLocation?.pincode}) → To:{' '}

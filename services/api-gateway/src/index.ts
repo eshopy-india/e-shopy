@@ -304,6 +304,8 @@ const serviceRoutes: Array<{ path: string; target: string }> = [
   { path: '/api/v1/admin/sellers', target: authTarget },
   { path: '/api/v1/admin/stores', target: authTarget },
   { path: '/api/v1/admin/delivery-partners', target: authTarget },
+  { path: '/api/v1/admin/taxi-partners', target: authTarget },
+  { path: '/api/v1/taxi-partners', target: authTarget },
   { path: '/api/v1/admin/delivery-app-release', target: authTarget },
   { path: '/api/v1/admin/delivery-support', target: authTarget },
 

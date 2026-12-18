@@ -85,7 +85,7 @@ export default function WishlistPage() {
       ) : (
         <Grid container spacing={3}>
           {products.map((product) => {
-            const applicablePrice = product.pricing?.applicablePrice ?? product.pricing?.sellingPrice ?? 0;
+            const applicablePrice = product.pricing?.sellingPrice ?? product.pricing?.applicablePrice ?? 0;
             const mrp = product.pricing?.mrp ?? applicablePrice;
 
             return (
@@ -124,6 +124,14 @@ export default function WishlistPage() {
                       <Typography variant="subtitle1" fontWeight={800}>
                         ₹{(applicablePrice / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}
                       </Typography>
+                      {mrp > applicablePrice && (
+                        <Typography
+                          variant="body2"
+                          sx={{ color: '#94a3b8', textDecoration: 'line-through', fontSize: '0.8rem', fontWeight: 500 }}
+                        >
+                          ₹{(mrp / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}
+                        </Typography>
+                      )}
                       <Chip
                         label="Incl. GST"
                         size="small"

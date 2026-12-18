@@ -136,9 +136,9 @@ function SectionHeading({
 }
 
 function PromoBanner({ product }: { product: PublicProduct }) {
-  const price = product.pricing?.applicablePrice ?? 0;
+  const price = product.pricing?.sellingPrice ?? product.pricing?.applicablePrice ?? 0;
   const mrp = product.pricing?.mrp ?? price;
-  const savingsPercent = product.pricing?.savingsPercent ?? 0;
+  const savingsPercent = mrp > price ? Math.round(((mrp - price) / mrp) * 100) : 0;
 
   return (
     <Box

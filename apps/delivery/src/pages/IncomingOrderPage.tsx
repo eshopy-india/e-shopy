@@ -305,10 +305,10 @@ export default function IncomingOrderPage() {
             </Box>
             <Box>
               <Typography variant="caption" sx={{ color: '#FDBA74', fontWeight: 800, fontSize: '0.67rem', letterSpacing: '0.06em' }}>
-                {assignment.taskType === 'carrier' ? 'INCOMING CARRIER TRIP' : 'INCOMING DELIVERY ORDER'}
+                {assignment.taskType === 'carrier' ? 'INCOMING VAYGO TRIP' : 'INCOMING DELIVERY ORDER'}
               </Typography>
               <Typography className="tnum" sx={{ fontWeight: 800, fontSize: '1.08rem', color: '#FFFFFF', lineHeight: 1.2 }}>
-                {assignment.taskType === 'carrier' ? `Carrier #${assignment.orderNumber}` : `Order #${assignment.orderNumber}`}
+                {assignment.taskType === 'carrier' ? `VayGo #${assignment.orderNumber}` : `Order #${assignment.orderNumber}`}
               </Typography>
             </Box>
           </Stack>

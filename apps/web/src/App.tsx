@@ -32,6 +32,7 @@ const PrivacyPolicyPage = lazyWithRetry(() => import('./pages/PrivacyPolicyPage.
 const TermsPage = lazyWithRetry(() => import('./pages/TermsPage.tsx'));
 const ContactPage = lazyWithRetry(() => import('./pages/ContactPage.tsx'));
 const DeliveryPartnerPage = lazyWithRetry(() => import('./pages/DeliveryPartnerPage.tsx'));
+const BecomePartnerPage = lazyWithRetry(() => import('./pages/BecomePartnerPage.tsx'));
 const CarrierPage = lazyWithRetry(() => import('./pages/CarrierPage.tsx'));
 const CarrierTrackingPage = lazyWithRetry(() => import('./pages/CarrierTrackingPage.tsx'));
 const DataDeletionInstructionsPage = lazyWithRetry(() => import('./pages/DataDeletionInstructionsPage.tsx'));
@@ -125,8 +126,12 @@ export default function App() {
             <Route path="contact-us" element={<ContactPage />} />
             <Route path="delivery" element={<DeliveryPartnerPage />} />
             <Route path="delivery-partner" element={<DeliveryPartnerPage />} />
+            <Route path="partners" element={<BecomePartnerPage />} />
+            <Route path="become-a-partner" element={<BecomePartnerPage />} />
+            <Route path="vaygo" element={<CarrierPage />} />
             <Route path="carrier" element={<CarrierPage />} />
             <Route element={<ProtectedRoute />}>
+              <Route path="vaygo/:id" element={<CarrierTrackingPage />} />
               <Route path="carrier/:id" element={<CarrierTrackingPage />} />
             </Route>
             <Route path="data-deletion-requests" element={<DataDeletionInstructionsPage />} />

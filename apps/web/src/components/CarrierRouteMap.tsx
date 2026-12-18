@@ -185,7 +185,7 @@ export default function CarrierRouteMap({
         'width:22px;height:22px;border-radius:50%;background:#10B981;border:3px solid #FFFFFF;box-shadow:0 0 0 4px rgba(16,185,129,0.28);';
       const marker = new maplibregl.Marker({ element: el })
         .setLngLat([riderLocation!.lng, riderLocation!.lat])
-        .setPopup(new maplibregl.Popup({ offset: 12 }).setText('Carrier Rider'))
+        .setPopup(new maplibregl.Popup({ offset: 12 }).setText('VayGo Rider'))
         .addTo(map);
       markersRef.current.push(marker);
       bounds.extend([riderLocation!.lng, riderLocation!.lat]);

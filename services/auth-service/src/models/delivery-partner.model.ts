@@ -11,13 +11,16 @@ import type {
 
 export interface IDeliveryPartner extends Document {
   partnerId: string;
+  partnerProgram?: 'rider' | 'vaygo';
   name: string;
   email: string;
   mobileNumber: string;
   passwordHash: string;
   role: 'delivery_partner';
   vehicleType: DeliveryVehicleType;
+  vehicleModel?: string;
   vehicleNumber: string;
+  commercialPermitNumber?: string;
   city: string;
   state: string;
   pincode: string;
@@ -79,6 +82,12 @@ const bankSchema = new Schema<DeliveryBankDetails>(
 const deliveryPartnerSchema = new Schema<IDeliveryPartner>(
   {
     partnerId: { type: String, required: true, unique: true, index: true },
+    partnerProgram: {
+      type: String,
+      enum: ['rider', 'vaygo'],
+      default: 'rider',
+      index: true,
+    },
     name: { type: String, required: true, trim: true },
     email: { type: String, required: true, lowercase: true, trim: true, index: true },
     mobileNumber: { type: String, required: true, trim: true, unique: true, index: true },
@@ -89,7 +98,9 @@ const deliveryPartnerSchema = new Schema<IDeliveryPartner>(
       enum: ['bike', 'scooter', 'bicycle', 'three_wheeler', 'car', 'van', 'mini_truck'],
       default: 'bike',
     },
+    vehicleModel: { type: String, trim: true },
     vehicleNumber: { type: String, required: true, trim: true, uppercase: true },
+    commercialPermitNumber: { type: String, trim: true, uppercase: true },
     city: { type: String, required: true, trim: true, index: true },
     state: { type: String, required: true, trim: true },
     pincode: { type: String, required: true, trim: true, index: true },

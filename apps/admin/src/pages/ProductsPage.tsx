@@ -366,7 +366,7 @@ export default function ProductsPage() {
         );
       }
       if (finalDealPaise !== null && finalDealPaise >= finalSellingPaise) {
-        throw new Error('Deal Price must be lower than Selling Price.');
+        throw new Error('Dealer Price must be lower than Selling Price.');
       }
 
       const netQuantity = form.netQtyValue.trim()
@@ -1820,7 +1820,7 @@ export default function ProductsPage() {
                   </Grid>
                   <Grid item xs={6} sm={3}>
                     <TextField
-                      label="Deal Price (₹)"
+                      label="Dealer Price (₹)"
                       placeholder="Optional"
                       type="text"
                       fullWidth
@@ -1828,7 +1828,7 @@ export default function ProductsPage() {
                       value={form.dealPrice}
                       onChange={(e) => setForm({ ...form, dealPrice: sanitizeDecimalInput(e.target.value) })}
                       inputProps={{ inputMode: 'decimal' }}
-                      helperText={form.includeGstOnTop ? `Deal (before ${gstRatePercent}% GST)` : `Deal (incl. ${gstRatePercent}% GST)`}
+                      helperText={form.includeGstOnTop ? `Dealer (before ${gstRatePercent}% GST)` : `Dealer (incl. ${gstRatePercent}% GST)`}
                       FormHelperTextProps={{ sx: { whiteSpace: 'nowrap' } }}
                     />
                   </Grid>
@@ -1921,9 +1921,9 @@ export default function ProductsPage() {
 
                     {baseDealPaisePreview > 0 && (
                       <Typography variant="caption" sx={{ color: '#475569', fontWeight: 700 }}>
-                        Flash Deal: ₹{formatInrValue(baseDealPaisePreview)} + GST ₹{formatInrValue(dealGstAmountPaisePreview)} ={' '}
+                        Dealer Price: ₹{formatInrValue(baseDealPaisePreview)} + GST ₹{formatInrValue(dealGstAmountPaisePreview)} ={' '}
                         <Box component="span" sx={{ color: '#D92D20', fontWeight: 900 }}>
-                          ₹{formatInrValue(finalDealPaisePreview)} (Final Deal)
+                          ₹{formatInrValue(finalDealPaisePreview)} (Final Dealer Price)
                         </Box>
                       </Typography>
                     )}

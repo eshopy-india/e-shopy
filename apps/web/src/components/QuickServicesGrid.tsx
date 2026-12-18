@@ -4,7 +4,7 @@ import { Badge, Box, Typography, Container, useTheme, Snackbar, Alert } from "@m
 import { useActiveCarrierOrdersCount } from "../hooks/useActiveCarrierOrdersCount";
 import {
   ShoppingServiceIcon,
-  DeliveryServiceIcon,
+  BecomePartnerServiceIcon,
   CarrierServiceIcon,
   FlightServiceIcon,
   HotelServiceIcon,
@@ -35,9 +35,9 @@ const SERVICES: ServiceItem[] = [
   },
   {
     id: "carrier",
-    name: "E-Shopy Carrier",
+    name: "E-Shopy VayGo",
     IconComponent: CarrierServiceIcon,
-    path: "/carrier",
+    path: "/vaygo",
     tintColor: "rgba(255, 121, 0, 0.1)",
   },
   {
@@ -90,11 +90,11 @@ const SERVICES: ServiceItem[] = [
     tintColor: "rgba(225, 29, 72, 0.08)",
   },
   {
-    id: "delivery",
-    name: "E-Shopy Rider",
-    IconComponent: DeliveryServiceIcon,
-    path: "/delivery",
-    tintColor: "rgba(16, 185, 129, 0.08)",
+    id: "become-partner",
+    name: "Become a Partner",
+    IconComponent: BecomePartnerServiceIcon,
+    path: "/partners",
+    tintColor: "rgba(255, 121, 0, 0.1)",
   },
   {
     id: "more",

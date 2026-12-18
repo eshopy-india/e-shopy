@@ -21,6 +21,7 @@ import {
   ChevronRight as ChevronRightIcon,
   Inventory2 as OrdersIcon,
   LocalShipping as CarrierIcon,
+  HandshakeOutlined as PartnerIcon,
   Logout as LogoutIcon,
   AccountBalanceWalletOutlined as WalletIcon,
   Login as LoginIcon,
@@ -845,36 +846,6 @@ export default function StorefrontLayout() {
             <ListItem disablePadding sx={{ mt: 0.5 }}>
               <ListItemButton
                 component={RouterLink}
-                to="/carrier"
-                onClick={() => setDrawerOpen(false)}
-                sx={{ borderRadius: 2, py: 1 }}
-              >
-                <CarrierIcon sx={{ color: '#FF7900', mr: 1.5, fontSize: 20 }} />
-                <ListItemText
-                  primary="E-Shopy Carrier"
-                  primaryTypographyProps={{ fontSize: '0.9rem', fontWeight: 700, color: isLight ? '#172B30' : 'white' }}
-                />
-                {activeCarrierCount > 0 && (
-                  <Chip
-                    label={`${activeCarrierCount} active`}
-                    size="small"
-                    sx={{
-                      mr: 0.75,
-                      height: 20,
-                      fontWeight: 800,
-                      fontSize: '0.68rem',
-                      bgcolor: '#FF7900',
-                      color: '#FFFFFF',
-                    }}
-                  />
-                )}
-                <ChevronRightIcon sx={{ color: '#9CA3AF', fontSize: 18 }} />
-              </ListItemButton>
-            </ListItem>
-
-            <ListItem disablePadding sx={{ mt: 0.5 }}>
-              <ListItemButton
-                component={RouterLink}
                 to="/account"
                 onClick={() => setDrawerOpen(false)}
                 sx={{ borderRadius: 2, py: 1 }}
@@ -890,6 +861,61 @@ export default function StorefrontLayout() {
             <Divider sx={{ my: 1 }} />
           </List>
         )}
+
+        {/* Services & Partner Ecosystem */}
+        <List sx={{ px: 1.5, pt: 1, pb: 0.5 }}>
+          <Typography variant="caption" sx={{ px: 2, color: isLight ? '#6B7280' : '#64748b', fontWeight: 800, letterSpacing: '0.05em' }}>
+            SERVICES &amp; PARTNERS
+          </Typography>
+          <ListItem disablePadding sx={{ mt: 0.5 }}>
+            <ListItemButton
+              component={RouterLink}
+              to="/vaygo"
+              onClick={() => setDrawerOpen(false)}
+              sx={{ borderRadius: 2, py: 1 }}
+            >
+              <CarrierIcon sx={{ color: '#FF7900', mr: 1.5, fontSize: 20 }} />
+              <ListItemText
+                primary="E-Shopy VayGo"
+                primaryTypographyProps={{ fontSize: '0.9rem', fontWeight: 700, color: isLight ? '#172B30' : 'white' }}
+              />
+              {activeCarrierCount > 0 && (
+                <Chip
+                  label={`${activeCarrierCount} active`}
+                  size="small"
+                  sx={{
+                    mr: 0.75,
+                    height: 20,
+                    fontWeight: 800,
+                    fontSize: '0.68rem',
+                    bgcolor: '#FF7900',
+                    color: '#FFFFFF',
+                  }}
+                />
+              )}
+              <ChevronRightIcon sx={{ color: '#9CA3AF', fontSize: 18 }} />
+            </ListItemButton>
+          </ListItem>
+
+          <ListItem disablePadding sx={{ mt: 0.5 }}>
+            <ListItemButton
+              component={RouterLink}
+              to="/partners"
+              onClick={() => setDrawerOpen(false)}
+              sx={{ borderRadius: 2, py: 1 }}
+            >
+              <PartnerIcon sx={{ color: '#FF7900', mr: 1.5, fontSize: 20 }} />
+              <ListItemText
+                primary="Become a Partner"
+                secondary="Rider · VayGo · Seller · ODOO Taxi"
+                primaryTypographyProps={{ fontSize: '0.9rem', fontWeight: 700, color: isLight ? '#172B30' : 'white' }}
+                secondaryTypographyProps={{ fontSize: '0.72rem' }}
+              />
+              <ChevronRightIcon sx={{ color: '#9CA3AF', fontSize: 18 }} />
+            </ListItemButton>
+          </ListItem>
+          <Divider sx={{ my: 1 }} />
+        </List>
 
         {/* Category Links */}
         <List sx={{ px: 1.5, py: 1 }}>

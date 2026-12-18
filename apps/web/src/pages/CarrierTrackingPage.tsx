@@ -130,10 +130,10 @@ export default function CarrierTrackingPage() {
     return (
       <Container maxWidth="md" sx={{ py: 6 }}>
         <Alert severity="error" sx={{ mb: 2 }}>
-          Carrier booking not found.
+          VayGo booking not found.
         </Alert>
-        <Button startIcon={<BackIcon />} variant="outlined" onClick={() => navigate('/carrier')}>
-          Back to E-Shopy Carrier
+        <Button startIcon={<BackIcon />} variant="outlined" onClick={() => navigate('/vaygo')}>
+          Back to E-Shopy VayGo
         </Button>
       </Container>
     );
@@ -184,7 +184,7 @@ export default function CarrierTrackingPage() {
         <PageBreadcrumbs
           items={[
             { label: 'Home', to: '/' },
-            { label: 'E-Shopy Carrier', to: '/carrier' },
+            { label: 'E-Shopy VayGo', to: '/vaygo' },
             { label: `#${booking.bookingCode}` },
           ]}
         />
@@ -199,7 +199,7 @@ export default function CarrierTrackingPage() {
           <Box>
             <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
               <Typography variant="h5" fontWeight={900} sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                Carrier #{booking.bookingCode}
+                VayGo #{booking.bookingCode}
               </Typography>
               <Chip
                 size="small"
@@ -463,7 +463,7 @@ export default function CarrierTrackingPage() {
                 }}
               >
                 <Typography variant="subtitle2" fontWeight={800} sx={{ mb: 1.25 }}>
-                  Assigned Carrier Rider
+                  Assigned VayGo Rider
                 </Typography>
                 {booking.deliveryDetails?.partnerName ? (
                   <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1.5}>
@@ -584,7 +584,7 @@ export default function CarrierTrackingPage() {
       </Container>
 
       <Dialog open={cancelOpen} onClose={() => setCancelOpen(false)} maxWidth="xs" fullWidth>
-        <DialogTitle fontWeight={800}>Cancel Carrier Booking?</DialogTitle>
+        <DialogTitle fontWeight={800}>Cancel VayGo Booking?</DialogTitle>
         <DialogContent>
           <Typography variant="body2" color="text.secondary">
             This will release the assigned rider. Any wallet amount used will be refunded to your E-Shopy Wallet immediately.

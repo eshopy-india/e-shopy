@@ -24,6 +24,7 @@ import {
   SupportAgent as SupportIcon,
   TwoWheeler as DeliveryIcon,
   LocalShipping as CarrierIcon,
+  Handshake as PartnerAccountsIcon,
   AccountBalanceWallet as PayoutIcon,
   Shield as PrivacyIcon,
   Menu as MenuIcon,
@@ -41,9 +42,10 @@ const NAV_ITEMS = [
   { text: 'Dashboard', path: '/', icon: <DashboardIcon /> },
   { text: 'Products & Pricing', path: '/products', icon: <ProductsIcon /> },
   { text: 'Categories', path: '/categories', icon: <CategoriesIcon /> },
+  { text: 'Partner Accounts', path: '/partner-accounts', icon: <PartnerAccountsIcon /> },
   { text: 'Partner Sellers', path: '/sellers', icon: <StorefrontIcon /> },
   { text: 'Delivery Partners', path: '/delivery-partners', icon: <DeliveryIcon /> },
-  { text: 'Eshopy Carrier', path: '/carrier-orders', icon: <CarrierIcon /> },
+  { text: 'E-Shopy VayGo', path: '/carrier-orders', icon: <CarrierIcon /> },
   { text: 'Rider Payouts', path: '/rider-withdrawals', icon: <PayoutIcon /> },
   { text: 'Rider Support', path: '/rider-support', icon: <SupportIcon /> },
   // { text: 'Rider APK Link', path: '/rider-apk', icon: <AndroidIcon /> },
@@ -100,6 +102,24 @@ export default function AdminLayout() {
     },
     enabled: canViewRiderSupport,
     refetchInterval: 30_000,
+    retry: false,
+  });
+
+  const { data: pendingPartnersCount = 0 } = useQuery<number>({
+    queryKey: ['admin-partner-accounts-pending'],
+    queryFn: async () => {
+      const [dlvRes, sellerRes, taxiRes] = await Promise.all([
+        api.get('/admin/delivery-partners?status=pending_approval').catch(() => ({ data: { data: [] } })),
+        api.get('/admin/sellers?status=pending_approval').catch(() => ({ data: { data: [] } })),
+        api.get('/admin/taxi-partners?status=pending_approval').catch(() => ({ data: { data: [] } })),
+      ]);
+      const d = Array.isArray(dlvRes.data?.data) ? dlvRes.data.data.length : 0;
+      const s = Array.isArray(sellerRes.data?.data) ? sellerRes.data.data.length : 0;
+      const t = Array.isArray(taxiRes.data?.data) ? taxiRes.data.data.length : 0;
+      return d + s + t;
+    },
+    enabled: canViewRiderSupport,
+    refetchInterval: 45_000,
     retry: false,
   });
 
@@ -168,6 +188,10 @@ export default function AdminLayout() {
                     </Badge>
                   ) : item.path === '/rider-withdrawals' ? (
                     <Badge color="warning" badgeContent={pendingRiderPayouts} invisible={!pendingRiderPayouts}>
+                      {item.icon}
+                    </Badge>
+                  ) : item.path === '/partner-accounts' ? (
+                    <Badge color="warning" badgeContent={pendingPartnersCount} invisible={!pendingPartnersCount}>
                       {item.icon}
                     </Badge>
                   ) : item.path === '/carrier-orders' ? (

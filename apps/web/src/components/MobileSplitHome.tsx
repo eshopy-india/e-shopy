@@ -47,18 +47,16 @@ import {
 } from "@mui/icons-material";
 import {
   ShoppingServiceIcon,
-  DeliveryServiceIcon,
-  CarrierServiceIcon,
   FlightServiceIcon,
   HotelServiceIcon,
   TaxiServiceIcon,
   RechargeServiceIcon,
   BillsServiceIcon,
   GiftCardServiceIcon,
+  BecomePartnerServiceIcon,
   MoreServiceIcon,
 } from "./ServiceIcons";
 import PageBreadcrumbs, { type BreadcrumbItem } from "./PageBreadcrumbs";
-import { useActiveCarrierOrdersCount } from "../hooks/useActiveCarrierOrdersCount";
 import { useDebounce } from "../hooks/useDebounce";
 import { useUIStore } from "../store/ui.store";
 import api from "../api/client";
@@ -94,12 +92,6 @@ const SERVICES: ServiceItem[] = [
     name: "Shopping",
     IconComponent: ShoppingServiceIcon,
     tintColor: "rgba(249, 115, 22, 0.08)",
-  },
-  {
-    id: "carrier",
-    name: "E-Shopy Carrier",
-    IconComponent: CarrierServiceIcon,
-    tintColor: "rgba(255, 121, 0, 0.1)",
   },
   {
     id: "flight",
@@ -150,10 +142,10 @@ const SERVICES: ServiceItem[] = [
     tintColor: "rgba(225, 29, 72, 0.08)",
   },
   {
-    id: "delivery",
-    name: "E-Shopy Rider",
-    IconComponent: DeliveryServiceIcon,
-    tintColor: "rgba(16, 185, 129, 0.08)",
+    id: "become-partner",
+    name: "Become a Partner",
+    IconComponent: BecomePartnerServiceIcon,
+    tintColor: "rgba(255, 121, 0, 0.1)",
   },
   {
     id: "more",
@@ -243,7 +235,6 @@ export default function MobileSplitStorefront({
   const [selectedCategory, setSelectedCategory] = useState<string | null>(initialCategory || null);
   const [selectedSubcategory, setSelectedSubcategory] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const activeCarrierCount = useActiveCarrierOrdersCount();
 
   // Search input state inside right section
   const [searchTerm, setSearchTerm] = useState(initialQuery);
@@ -495,13 +486,8 @@ export default function MobileSplitStorefront({
 
   // ── Service click handler ──────────────────────────────────────────────────
   const handleServiceClick = (service: ServiceItem) => {
-    if (service.id === "delivery") {
-      navigate("/delivery");
-      return;
-    }
-
-    if (service.id === "carrier") {
-      navigate("/carrier");
+    if (service.id === "become-partner") {
+      navigate("/partners");
       return;
     }
 
@@ -632,7 +618,6 @@ export default function MobileSplitStorefront({
           SERVICES.map((item) => {
             const Icon = item.IconComponent;
             const isActive = activeService === item.id;
-            const carrierOngoingCount = item.id === "carrier" ? activeCarrierCount : 0;
             return (
               <Box
                 key={item.id}
@@ -653,13 +638,7 @@ export default function MobileSplitStorefront({
                   borderRadius: "8px",
                   cursor: "pointer",
                   userSelect: "none",
-                  bgcolor: isActive
-                    ? activeBg
-                    : carrierOngoingCount > 0
-                      ? isLight
-                        ? "rgba(255, 121, 0, 0.07)"
-                        : "rgba(255, 121, 0, 0.14)"
-                      : "transparent",
+                  bgcolor: isActive ? activeBg : "transparent",
                   borderLeft: isActive ? `3.5px solid ${activeBorder}` : "3.5px solid transparent",
                   transition: "all 0.18s ease",
                   "&:hover": {
@@ -668,48 +647,28 @@ export default function MobileSplitStorefront({
                 }}
               >
                 {/* 3D Service Icon */}
-                <Badge
-                  badgeContent={carrierOngoingCount}
-                  max={99}
-                  invisible={carrierOngoingCount <= 0}
-                  overlap="circular"
+                <Box
                   sx={{
+                    width: 38,
+                    height: 38,
                     mb: 0.25,
-                    "& .MuiBadge-badge": {
-                      bgcolor: "#FF7900",
-                      color: "#FFFFFF",
-                      fontWeight: 900,
-                      fontSize: "0.62rem",
-                      minWidth: 18,
-                      height: 18,
-                      px: 0.5,
-                      border: `2px solid ${isLight ? "#FFFFFF" : "#0F172A"}`,
-                      boxShadow: "0 2px 6px rgba(255, 121, 0, 0.45)",
-                    },
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexShrink: 0,
+                    transform: isActive ? "scale(1.05)" : "scale(1)",
+                    transition: "transform 0.18s ease",
                   }}
                 >
-                  <Box
-                    sx={{
-                      width: 38,
-                      height: 38,
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      flexShrink: 0,
-                      transform: isActive ? "scale(1.05)" : "scale(1)",
-                      transition: "transform 0.18s ease",
-                    }}
-                  >
-                    <Icon />
-                  </Box>
-                </Badge>
+                  <Icon />
+                </Box>
 
                 {/* Visible small text label under icon */}
                 <Typography
                   sx={{
                     fontSize: "0.62rem",
-                    fontWeight: isActive || carrierOngoingCount > 0 ? 800 : 700,
-                    color: isActive || carrierOngoingCount > 0 ? "#FF7900" : textPrimary,
+                    fontWeight: isActive ? 800 : 700,
+                    color: isActive ? "#FF7900" : textPrimary,
                     textAlign: "center",
                     lineHeight: 1.15,
                     whiteSpace: "normal",
@@ -1393,8 +1352,13 @@ export default function MobileSplitStorefront({
                   >
                     {deal.name}
                   </Typography>
-                  <Typography sx={{ fontSize: "0.7rem", fontWeight: 900, color: "#FF7900" }}>
-                    ₹{((deal.pricing?.applicablePrice ?? deal.pricing?.sellingPrice ?? 0) / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}{" "}
+                  <Typography sx={{ fontSize: "0.7rem", fontWeight: 900, color: "#FF7900", display: "flex", alignItems: "baseline", gap: 0.5, flexWrap: "wrap" }}>
+                    ₹{((deal.pricing?.sellingPrice ?? deal.pricing?.applicablePrice ?? 0) / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+                    {(deal.pricing?.mrp ?? 0) > (deal.pricing?.sellingPrice ?? deal.pricing?.applicablePrice ?? 0) && (
+                      <Box component="span" sx={{ fontSize: "0.6rem", fontWeight: 500, color: "#94A3B8", textDecoration: "line-through" }}>
+                        ₹{((deal.pricing?.mrp ?? 0) / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+                      </Box>
+                    )}
                     <Box component="span" sx={{ fontSize: "0.56rem", fontWeight: 700, color: "#16a34a" }}>
                       Incl. GST
                     </Box>
