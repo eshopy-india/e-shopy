@@ -93,6 +93,7 @@ export function signAccessToken(payload: {
   taxiPartnerId?: string;
   sessionId?: string;
   categoryId?: string;
+  categoryIds?: string[];
   subcategoryId?: string;
   subcategoryIds?: string[];
   assignAllSubcategories?: boolean;

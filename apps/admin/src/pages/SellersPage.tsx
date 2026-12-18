@@ -95,7 +95,7 @@ export default function SellersPage() {
   const [mobileNumber, setMobileNumber] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [categoryId, setCategoryId] = useState('');
+  const [categoryIds, setCategoryIds] = useState<string[]>([]);
   const [subcategoryIds, setSubcategoryIds] = useState<string[]>([]);
   const [assignAllSubcategories, setAssignAllSubcategories] = useState(false);
   const [referralCode, setReferralCode] = useState('');
@@ -109,7 +109,7 @@ export default function SellersPage() {
 
   // Edit Seller Dialog State
   const [editingSeller, setEditingSeller] = useState<any | null>(null);
-  const [editCategoryId, setEditCategoryId] = useState('');
+  const [editCategoryIds, setEditCategoryIds] = useState<string[]>([]);
   const [editSubcategoryIds, setEditSubcategoryIds] = useState<string[]>([]);
   const [editAssignAllSubcategories, setEditAssignAllSubcategories] = useState(false);
   const [editTypeOfSeller, setEditTypeOfSeller] = useState('Standard (Fulfillment Hub)');
@@ -258,14 +258,37 @@ export default function SellersPage() {
     if (loc.line1 && !line1.trim()) setLine1(loc.line1);
   };
 
+  const handleCategorySelectionChange = (
+    nextCatIds: string[],
+    currentSubIds: string[],
+    currentAssignAll: boolean,
+    setCatIds: (ids: string[]) => void,
+    setSubIds: (ids: string[]) => void,
+    setAll: (all: boolean) => void,
+  ) => {
+    setCatIds(nextCatIds);
+    const selectedCats = categories.filter((c) => nextCatIds.includes(String(c.id || c._id)));
+    const allowedSubIds: string[] = selectedCats.flatMap((c) =>
+      (c.subcategories || []).map((sc: any) => String(sc.id || sc._id)),
+    );
+    const allowedSet = new Set(allowedSubIds);
+    const nextSubIds = currentAssignAll
+      ? allowedSubIds
+      : currentSubIds.filter((id) => allowedSet.has(id));
+    setSubIds(nextSubIds);
+    setAll(allowedSubIds.length > 0 && allowedSubIds.every((id) => nextSubIds.includes(id)));
+  };
+
   const handleSubcategorySelectionChange = (
     selectedValues: string[],
-    catIdValue: string,
+    catIdsValue: string[],
     setIds: (ids: string[]) => void,
     setAll: (all: boolean) => void,
   ) => {
-    const selCat = categories.find((c) => (c.id || c._id) === catIdValue);
-    const allIds: string[] = (selCat?.subcategories || []).map((sc: any) => String(sc.id || sc._id));
+    const selectedCats = categories.filter((c) => catIdsValue.includes(String(c.id || c._id)));
+    const allIds: string[] = selectedCats.flatMap((c) =>
+      (c.subcategories || []).map((sc: any) => String(sc.id || sc._id)),
+    );
 
     if (selectedValues.includes('__ALL__')) {
       const wasAll = allIds.length > 0 && allIds.every((id) => selectedValues.includes(id));
@@ -286,10 +309,16 @@ export default function SellersPage() {
 
   const handleOpenEditSeller = (s: any) => {
     setEditingSeller(s);
-    const catId = String(s.categoryId || '');
-    setEditCategoryId(catId);
-    const selCat = categories.find((c) => (c.id || c._id) === catId);
-    const allCatSubIds: string[] = (selCat?.subcategories || []).map((sc: any) => String(sc.id || sc._id));
+    const existingCatIds: string[] = Array.isArray(s.categoryIds) && s.categoryIds.length > 0
+      ? s.categoryIds.map(String)
+      : s.categoryId
+        ? [String(s.categoryId)]
+        : [];
+    setEditCategoryIds(existingCatIds);
+    const selectedCats = categories.filter((c) => existingCatIds.includes(String(c.id || c._id)));
+    const allCatSubIds: string[] = selectedCats.flatMap((c) =>
+      (c.subcategories || []).map((sc: any) => String(sc.id || sc._id)),
+    );
     const isAll = Boolean(s.assignAllSubcategories);
     const existingSubIds: string[] = isAll
       ? allCatSubIds
@@ -309,19 +338,20 @@ export default function SellersPage() {
     if (!editingSeller) return;
     setEditModalError(null);
 
-    if (!editCategoryId || (!editAssignAllSubcategories && editSubcategoryIds.length === 0)) {
-      setEditModalError('Please select a Main Category and at least one Subcategory (or All Subcategories).');
+    if (editCategoryIds.length === 0 || (!editAssignAllSubcategories && editSubcategoryIds.length === 0)) {
+      setEditModalError('Please select at least one Main Category and at least one Subcategory (or All Subcategories).');
       return;
     }
 
-    const selCat = categories.find((c) => (c.id || c._id) === editCategoryId);
+    const selectedCats = categories.filter((c) => editCategoryIds.includes(String(c.id || c._id)));
     setIsUpdatingSeller(true);
     try {
       const targetId = editingSeller.id || editingSeller._id;
       const payload = {
-        categoryId: selCat?.id || selCat?._id || editCategoryId,
-        categoryName: selCat?.name || editingSeller.categoryName,
-        categorySlug: selCat?.slug || editingSeller.categorySlug,
+        categoryIds: editCategoryIds,
+        categoryId: editCategoryIds[0],
+        categoryName: selectedCats.map((c) => c.name).join(', ') || editingSeller.categoryName,
+        categorySlug: selectedCats.map((c) => c.slug).join(',') || editingSeller.categorySlug,
         assignAllSubcategories: editAssignAllSubcategories,
         subcategoryIds: editSubcategoryIds,
         subcategoryId: editAssignAllSubcategories ? undefined : (editSubcategoryIds.length === 1 ? editSubcategoryIds[0] : undefined),
@@ -352,13 +382,13 @@ export default function SellersPage() {
     setModalError(null);
 
     const cleanMobile = mobileNumber.replace(/\D/g, '').trim();
-    if (!name.trim() || !ownerName.trim() || !cleanMobile || !password || !categoryId || (!assignAllSubcategories && subcategoryIds.length === 0) || !referralCode.trim()) {
-      setModalError('Seller Name, Owner Name, Mobile, Password, Main Category, Subcategory selection, and Sponsor Code are required.');
+    if (!name.trim() || !ownerName.trim() || !cleanMobile || !password || categoryIds.length === 0 || (!assignAllSubcategories && subcategoryIds.length === 0) || !referralCode.trim()) {
+      setModalError('Seller Name, Owner Name, Mobile, Password, Main Categories, Subcategory selection, and Sponsor Code are required.');
       return;
     }
 
-    const selectedCat = categories.find((c) => (c.id || c._id) === categoryId);
-    const subcats = selectedCat?.subcategories || [];
+    const selectedCats = categories.filter((c) => categoryIds.includes(String(c.id || c._id)));
+    const subcats = selectedCats.flatMap((c) => c.subcategories || []);
     const selectedSubcats = assignAllSubcategories
       ? subcats
       : subcats.filter((sc: any) => subcategoryIds.includes(String(sc.id || sc._id)));
@@ -379,9 +409,10 @@ export default function SellersPage() {
         mobileNumber: cleanMobile,
         email: email.trim() || `${cleanMobile}@seller.eshopy.biz`,
         password,
-        categoryId: selectedCat?.id || selectedCat?._id || categoryId,
-        categoryName: selectedCat?.name || 'General',
-        categorySlug: selectedCat?.slug || 'general',
+        categoryIds,
+        categoryId: categoryIds[0],
+        categoryName: selectedCats.map((c) => c.name).join(', ') || 'General',
+        categorySlug: selectedCats.map((c) => c.slug).join(',') || 'general',
         assignAllSubcategories,
         subcategoryIds: selectedSubcats.map((sc: any) => String(sc.id || sc._id)),
         subcategoryId: !assignAllSubcategories && selectedSubcats.length === 1 ? String(selectedSubcats[0].id || selectedSubcats[0]._id) : undefined,
@@ -415,7 +446,7 @@ export default function SellersPage() {
         setMobileNumber('');
         setEmail('');
         setPassword('');
-        setCategoryId('');
+        setCategoryIds([]);
         setSubcategoryIds([]);
         setAssignAllSubcategories(false);
         setMaxStockLimit(2500);
@@ -1142,36 +1173,58 @@ export default function SellersPage() {
                 />
               </Grid>
               <Grid item xs={12} sm={6}>
-                <TextField
-                  select
-                  fullWidth
-                  size="small"
-                  label="Main Category *"
-                  value={categoryId}
-                  onChange={(e) => {
-                    setCategoryId(e.target.value);
-                    setSubcategoryIds([]);
-                    setAssignAllSubcategories(false);
-                  }}
-                >
-                  {categories.map((c) => (
-                    <MenuItem key={c.id || c._id} value={c.id || c._id}>
-                      {c.name} ({c.subcategories?.length || 0} subcategories)
-                    </MenuItem>
-                  ))}
-                </TextField>
+                <FormControl fullWidth size="small">
+                  <InputLabel id="add-seller-cats-label">Main Categories *</InputLabel>
+                  <Select
+                    labelId="add-seller-cats-label"
+                    multiple
+                    value={categoryIds}
+                    onChange={(e) => {
+                      const val = typeof e.target.value === 'string' ? e.target.value.split(',') : (e.target.value as string[]);
+                      handleCategorySelectionChange(
+                        val,
+                        subcategoryIds,
+                        assignAllSubcategories,
+                        setCategoryIds,
+                        setSubcategoryIds,
+                        setAssignAllSubcategories,
+                      );
+                    }}
+                    input={<OutlinedInput label="Main Categories *" />}
+                    renderValue={(selected) => {
+                      const chosen = categories.filter((c) => (selected as string[]).includes(String(c.id || c._id)));
+                      return chosen.map((c) => c.name).join(', ');
+                    }}
+                  >
+                    {categories.map((c) => {
+                      const cId = String(c.id || c._id);
+                      return (
+                        <MenuItem key={cId} value={cId}>
+                          <Checkbox checked={categoryIds.includes(cId)} />
+                          <ListItemText
+                            primary={c.name}
+                            secondary={`${c.subcategories?.length || 0} subcategories`}
+                          />
+                        </MenuItem>
+                      );
+                    })}
+                  </Select>
+                  <FormHelperText>Select one or more main categories</FormHelperText>
+                </FormControl>
               </Grid>
               <Grid item xs={12} sm={6}>
                 {(() => {
-                  const selCat = categories.find((c) => (c.id || c._id) === categoryId);
-                  const subcats = selCat?.subcategories || [];
+                  const selectedCats = categories.filter((c) => categoryIds.includes(String(c.id || c._id)));
+                  const subcats = selectedCats.flatMap((c) =>
+                    (c.subcategories || []).map((sc: any) => ({ ...sc, _parentName: c.name })),
+                  );
                   const allIds: string[] = subcats.map((sc: any) => String(sc.id || sc._id));
                   const selectValue = assignAllSubcategories && allIds.length > 0
                     ? ['__ALL__', ...allIds]
                     : subcategoryIds;
 
                   return (
-                    <FormControl fullWidth size="small" disabled={!categoryId}>
+                    <FormControl fullWidth size="small" disabled={categoryIds.length === 0}>
                       <InputLabel id="add-seller-subcats-label">Assigned Subcategories *</InputLabel>
                       <Select
                         labelId="add-seller-subcats-label"
@@ -1179,7 +1232,7 @@ export default function SellersPage() {
                         value={selectValue}
                         onChange={(e) => {
                           const val = typeof e.target.value === 'string' ? e.target.value.split(',') : e.target.value;
-                          handleSubcategorySelectionChange(val as string[], categoryId, setSubcategoryIds, setAssignAllSubcategories);
+                          handleSubcategorySelectionChange(val as string[], categoryIds, setSubcategoryIds, setAssignAllSubcategories);
                         }}
                         input={<OutlinedInput label="Assigned Subcategories *" />}
                         renderValue={(selected) => {
@@ -1194,7 +1247,7 @@ export default function SellersPage() {
                           <MenuItem value="__ALL__" sx={{ fontWeight: 800, bgcolor: '#FFF7ED' }}>
                             <Checkbox checked={assignAllSubcategories} sx={{ color: '#FF7900', '&.Mui-checked': { color: '#FF7900' } }} />
                             <ListItemText
-                              primary="All Subcategories (Entire Category)"
+                              primary="All Subcategories (Selected Categories)"
                               primaryTypographyProps={{ fontWeight: 800, color: '#EA580C' }}
                             />
                           </MenuItem>
@@ -1204,25 +1257,26 @@ export default function SellersPage() {
                             const scId = String(sc.id || sc._id);
                             const isChecked = assignAllSubcategories || subcategoryIds.includes(scId);
                             const count = Number(sc.sellerCount ?? sc.assignedSellers?.length ?? 0);
+                            const sellerLabel = count > 0 ? `${count} active seller${count === 1 ? '' : 's'} assigned` : 'No sellers yet';
                             return (
                               <MenuItem key={scId} value={scId}>
                                 <Checkbox checked={isChecked} />
                                 <ListItemText
                                   primary={sc.name}
-                                  secondary={count > 0 ? `${count} active seller${count === 1 ? '' : 's'} assigned` : 'No sellers yet'}
+                                  secondary={selectedCats.length > 1 ? `${sc._parentName} · ${sellerLabel}` : sellerLabel}
                                 />
                               </MenuItem>
                             );
                           })
                         ) : (
                           <MenuItem value="" disabled>
-                            No subcategories available under {selCat?.name || 'category'}
+                            No subcategories available under selected categories
                           </MenuItem>
                         )}
                       </Select>
                       <FormHelperText>
-                        {!categoryId
-                          ? 'Select main category first'
+                        {categoryIds.length === 0
+                          ? 'Select main categories first'
                           : 'Select one, multiple, or All Subcategories (multiple sellers allowed per subcategory)'}
                       </FormHelperText>
                     </FormControl>
@@ -1376,35 +1430,56 @@ export default function SellersPage() {
           )}
           <Grid container spacing={2}>
             <Grid item xs={12}>
-              <TextField
-                select
-                fullWidth
-                size="small"
-                label="Main Category *"
-                value={editCategoryId}
-                onChange={(e) => {
-                  setEditCategoryId(e.target.value);
-                  setEditSubcategoryIds([]);
-                  setEditAssignAllSubcategories(false);
-                }}
-              >
-                {categories.map((c) => (
-                  <MenuItem key={c.id || c._id} value={c.id || c._id}>
-                    {c.name} ({c.subcategories?.length || 0} subcategories)
-                  </MenuItem>
-                ))}
-              </TextField>
+              <FormControl fullWidth size="small">
+                <InputLabel id="edit-seller-cats-label">Main Categories *</InputLabel>
+                <Select
+                  labelId="edit-seller-cats-label"
+                  multiple
+                  value={editCategoryIds}
+                  onChange={(e) => {
+                    const val = typeof e.target.value === 'string' ? e.target.value.split(',') : (e.target.value as string[]);
+                    handleCategorySelectionChange(
+                      val,
+                      editSubcategoryIds,
+                      editAssignAllSubcategories,
+                      setEditCategoryIds,
+                      setEditSubcategoryIds,
+                      setEditAssignAllSubcategories,
+                    );
+                  }}
+                  input={<OutlinedInput label="Main Categories *" />}
+                  renderValue={(selected) => {
+                    const chosen = categories.filter((c) => (selected as string[]).includes(String(c.id || c._id)));
+                    return chosen.map((c) => c.name).join(', ');
+                  }}
+                >
+                  {categories.map((c) => {
+                    const cId = String(c.id || c._id);
+                    return (
+                      <MenuItem key={cId} value={cId}>
+                        <Checkbox checked={editCategoryIds.includes(cId)} />
+                        <ListItemText
+                          primary={c.name}
+                          secondary={`${c.subcategories?.length || 0} subcategories`}
+                        />
+                      </MenuItem>
+                    );
+                  })}
+                </Select>
+              </FormControl>
             </Grid>
             <Grid item xs={12}>
               {(() => {
-                const selCat = categories.find((c) => (c.id || c._id) === editCategoryId);
-                const subcats = selCat?.subcategories || [];
+                const selectedCats = categories.filter((c) => editCategoryIds.includes(String(c.id || c._id)));
+                const subcats = selectedCats.flatMap((c) =>
+                  (c.subcategories || []).map((sc: any) => ({ ...sc, _parentName: c.name })),
+                );
                 const allIds: string[] = subcats.map((sc: any) => String(sc.id || sc._id));
                 const selectValue = editAssignAllSubcategories && allIds.length > 0
                   ? ['__ALL__', ...allIds]
                   : editSubcategoryIds;
                 return (
-                  <FormControl fullWidth size="small" disabled={!editCategoryId}>
+                  <FormControl fullWidth size="small" disabled={editCategoryIds.length === 0}>
                     <InputLabel id="edit-seller-subcats-label">Assigned Subcategories *</InputLabel>
                     <Select
                       labelId="edit-seller-subcats-label"
@@ -1412,7 +1487,7 @@ export default function SellersPage() {
                       value={selectValue}
                       onChange={(e) => {
                         const val = typeof e.target.value === 'string' ? e.target.value.split(',') : e.target.value;
-                        handleSubcategorySelectionChange(val as string[], editCategoryId, setEditSubcategoryIds, setEditAssignAllSubcategories);
+                        handleSubcategorySelectionChange(val as string[], editCategoryIds, setEditSubcategoryIds, setEditAssignAllSubcategories);
                       }}
                       input={<OutlinedInput label="Assigned Subcategories *" />}
                       renderValue={(selected) => {
@@ -1427,7 +1502,7 @@ export default function SellersPage() {
                         <MenuItem value="__ALL__" sx={{ fontWeight: 800, bgcolor: '#FFF7ED' }}>
                           <Checkbox checked={editAssignAllSubcategories} sx={{ color: '#FF7900', '&.Mui-checked': { color: '#FF7900' } }} />
                           <ListItemText
-                            primary="All Subcategories (Entire Category)"
+                            primary="All Subcategories (Selected Categories)"
                             primaryTypographyProps={{ fontWeight: 800, color: '#EA580C' }}
                           />
                         </MenuItem>
@@ -1438,7 +1513,10 @@ export default function SellersPage() {
                         return (
                           <MenuItem key={scId} value={scId}>
                             <Checkbox checked={isChecked} />
-                            <ListItemText primary={sc.name} />
+                            <ListItemText
+                              primary={sc.name}
+                              secondary={selectedCats.length > 1 ? sc._parentName : undefined}
+                            />
                           </MenuItem>
                         );
                       })}

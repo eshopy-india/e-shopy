@@ -72,7 +72,7 @@ export async function allocateStockForProduct(params: {
         $or: [
           { subcategoryId },
           { subcategoryIds: subcategoryId },
-          ...(categoryId ? [{ categoryId, assignAllSubcategories: true }] : []),
+          ...(categoryId ? [{ categoryId, assignAllSubcategories: true }, { categoryIds: categoryId, assignAllSubcategories: true }] : []),
         ],
       })
       .toArray();
@@ -87,12 +87,12 @@ export async function allocateStockForProduct(params: {
     }
   }
 
-  // 3. Fallback to categoryId if no subcategoryId matched
+  // 3. Fallback to categoryId / categoryIds if no subcategoryId matched
   if (!targetSeller && categoryId && !subcategoryId) {
     const candidateSellers = await authDb
       .collection('stores')
       .find({
-        categoryId,
+        $or: [{ categoryId }, { categoryIds: categoryId }],
         isActive: true,
         status: { $ne: 'suspended' },
       })
@@ -179,6 +179,7 @@ export async function autoAssignUnassignedStockToSeller(seller: {
   subcategoryIds?: string[];
   assignAllSubcategories?: boolean;
   categoryId?: string | null;
+  categoryIds?: string[];
   maxStockLimit?: number;
   currentStockTotal?: number;
 }): Promise<{ allocatedProducts: number; allocatedUnits: number }> {
@@ -190,12 +191,17 @@ export async function autoAssignUnassignedStockToSeller(seller: {
       ? [String(seller.subcategoryId).trim()]
       : [];
   const categoryId = seller.categoryId ? String(seller.categoryId).trim() : null;
+  const categoryIds = Array.isArray(seller.categoryIds) && seller.categoryIds.length > 0
+    ? seller.categoryIds.map((id) => String(id).trim()).filter(Boolean)
+    : categoryId
+      ? [categoryId]
+      : [];
   const assignAll = Boolean(seller.assignAllSubcategories);
   const maxLimit = Number(seller.maxStockLimit ?? 2500);
   const currentTotal = Number(seller.currentStockTotal ?? 0);
   let remainingCapacity = Math.max(0, maxLimit - currentTotal);
 
-  if (!effectiveId || (!assignAll && subcategoryIds.length === 0 && !categoryId) || remainingCapacity <= 0) {
+  if (!effectiveId || (!assignAll && subcategoryIds.length === 0 && categoryIds.length === 0) || remainingCapacity <= 0) {
     return { allocatedProducts: 0, allocatedUnits: 0 };
   }
 
@@ -217,13 +223,13 @@ export async function autoAssignUnassignedStockToSeller(seller: {
       { subcategory: { $in: subcatObjIds }, assignmentStatus: { $in: ['unassigned', 'partially_assigned'] } },
     );
   }
-  if (assignAll && categoryId) {
-    const catMatch = mongoose.Types.ObjectId.isValid(categoryId)
-      ? new mongoose.Types.ObjectId(categoryId)
-      : categoryId;
+  if (assignAll && categoryIds.length > 0) {
+    const catMatches = categoryIds.flatMap((id) =>
+      mongoose.Types.ObjectId.isValid(id) ? [id, new mongoose.Types.ObjectId(id)] : [id],
+    );
     scopeClauses.push(
-      { category: catMatch, unassignedStock: { $gt: 0 } },
-      { category: catMatch, assignmentStatus: { $in: ['unassigned', 'partially_assigned'] } },
+      { category: { $in: catMatches }, unassignedStock: { $gt: 0 } },
+      { category: { $in: catMatches }, assignmentStatus: { $in: ['unassigned', 'partially_assigned'] } },
     );
   }
 

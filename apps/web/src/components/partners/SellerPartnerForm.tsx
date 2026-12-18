@@ -71,7 +71,7 @@ export default function SellerPartnerForm({ embedded = false }: { embedded?: boo
   const [isVerifyingRef, setIsVerifyingRef] = useState(false);
 
   const [categories, setCategories] = useState<CategoryItem[]>([]);
-  const [selectedCategory, setSelectedCategory] = useState<CategoryItem | null>(null);
+  const [selectedCategories, setSelectedCategories] = useState<CategoryItem[]>([]);
   const [selectedSubcategories, setSelectedSubcategories] = useState<CategoryItem[]>([]);
   const [assignAllSubcategories, setAssignAllSubcategories] = useState(false);
   const [isLoadingCats, setIsLoadingCats] = useState(false);
@@ -197,8 +197,8 @@ export default function SellerPartnerForm({ embedded = false }: { embedded?: boo
     const digits = mobileNumber.replace(/\D/g, '').slice(-10);
 
     if (!verifiedReferral) errors.referralCode = 'Verify a Vendor or existing Seller sponsor code first.';
-    if (!selectedCategory || (!assignAllSubcategories && selectedSubcategories.length === 0)) {
-      errors.category = 'Select a main category and at least one subcategory.';
+    if (selectedCategories.length === 0 || (!assignAllSubcategories && selectedSubcategories.length === 0)) {
+      errors.category = 'Select at least one main category and at least one subcategory.';
     }
     if (sellerName.trim().length < 2) errors.sellerName = 'Store / business name is required.';
     if (ownerName.trim().length < 2) errors.ownerName = 'Owner full name is required.';
@@ -217,9 +217,13 @@ export default function SellerPartnerForm({ embedded = false }: { embedded?: boo
 
     setIsSubmitting(true);
     try {
+      const allSubsAcrossSelected = selectedCategories.flatMap((c) => c.subcategories || []);
       const activeSubs = assignAllSubcategories
-        ? selectedCategory!.subcategories || []
+        ? allSubsAcrossSelected
         : selectedSubcategories;
+      const catIds = selectedCategories.map((c) => String(c.id || c._id));
+      const catNames = selectedCategories.map((c) => c.name);
+      const catSlugs = selectedCategories.map((c) => c.slug);
       const subIds = activeSubs.map((s) => String(s.id || s._id));
       const subNames = activeSubs.map((s) => s.name);
       const subSlugs = activeSubs.map((s) => s.slug);
@@ -232,9 +236,10 @@ export default function SellerPartnerForm({ embedded = false }: { embedded?: boo
         email: email.trim() || `${digits}@seller.eshopy.biz`,
         mobileNumber: digits,
         password,
-        categoryId: selectedCategory!.id || selectedCategory!._id,
-        categoryName: selectedCategory!.name,
-        categorySlug: selectedCategory!.slug,
+        categoryIds: catIds,
+        categoryId: catIds[0],
+        categoryName: catNames.join(', '),
+        categorySlug: catSlugs.join(','),
         assignAllSubcategories,
         subcategoryIds: subIds,
         subcategoryId: !assignAllSubcategories && subIds.length === 1 ? subIds[0] : undefined,
@@ -266,7 +271,7 @@ export default function SellerPartnerForm({ embedded = false }: { embedded?: boo
           ownerName: s.ownerName,
           mobileNumber: s.mobileNumber,
           categoryName: s.categoryName,
-          subcategoryName: s.subcategoryName || selectedCategory!.name,
+          subcategoryName: s.subcategoryName || catNames.join(', '),
         });
       }
     } catch (err: any) {
@@ -282,7 +287,7 @@ export default function SellerPartnerForm({ embedded = false }: { embedded?: boo
     setFieldErrors({});
     setReferralCode('');
     setVerifiedReferral(null);
-    setSelectedCategory(null);
+    setSelectedCategories([]);
     setSelectedSubcategories([]);
     setAssignAllSubcategories(false);
     setSellerName('');
@@ -502,7 +507,7 @@ export default function SellerPartnerForm({ embedded = false }: { embedded?: boo
 
         {/* 2. Category & Subcategory Selection */}
         <Typography variant="subtitle2" fontWeight={800} sx={{ mb: 1.5 }}>
-          2. Storefront Department &amp; Subcategories
+          2. Storefront Departments &amp; Subcategories (Multi-Select)
         </Typography>
         {isLoadingCats ? (
           <Box sx={{ py: 3, textAlign: 'center' }}>
@@ -512,16 +517,30 @@ export default function SellerPartnerForm({ embedded = false }: { embedded?: boo
           <Box sx={{ mb: 3 }}>
             <Grid container spacing={1.25} sx={{ mb: 1.5 }}>
               {categories.map((cat) => {
-                const isSelected = (selectedCategory?.id || selectedCategory?._id) === (cat.id || cat._id);
+                const catId = String(cat.id || cat._id);
+                const isSelected = selectedCategories.some((c) => String(c.id || c._id) === catId);
                 return (
-                  <Grid item xs={6} sm={4} key={cat.id || cat._id}>
+                  <Grid item xs={6} sm={4} key={catId}>
                     <Paper
                       elevation={0}
                       onClick={() => {
                         clearFieldError('category');
-                        setSelectedCategory(cat);
-                        setSelectedSubcategories([]);
-                        setAssignAllSubcategories(false);
+                        let nextCats: CategoryItem[];
+                        let nextSubs: CategoryItem[];
+                        if (isSelected) {
+                          nextCats = selectedCategories.filter((c) => String(c.id || c._id) !== catId);
+                          const removedSubIds = new Set((cat.subcategories || []).map((s) => String(s.id || s._id)));
+                          nextSubs = selectedSubcategories.filter((s) => !removedSubIds.has(String(s.id || s._id)));
+                        } else {
+                          nextCats = [...selectedCategories, cat];
+                          nextSubs = assignAllSubcategories
+                            ? [...selectedSubcategories, ...(cat.subcategories || [])]
+                            : selectedSubcategories;
+                        }
+                        const allSubsOfNext = nextCats.flatMap((c) => c.subcategories || []);
+                        setSelectedCategories(nextCats);
+                        setSelectedSubcategories(nextSubs);
+                        setAssignAllSubcategories(allSubsOfNext.length > 0 && nextSubs.length === allSubsOfNext.length);
                       }}
                       sx={{
                         p: 1.25,
@@ -531,9 +550,12 @@ export default function SellerPartnerForm({ embedded = false }: { embedded?: boo
                         bgcolor: isSelected ? (isLight ? '#FFF7ED' : 'rgba(255,121,0,0.14)') : surfaceBg,
                       }}
                     >
-                      <Typography variant="subtitle2" fontWeight={800} noWrap>
-                        {cat.name}
-                      </Typography>
+                      <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={0.5}>
+                        <Typography variant="subtitle2" fontWeight={800} noWrap>
+                          {cat.name}
+                        </Typography>
+                        {isSelected && <CheckCircleIcon sx={{ fontSize: 16, color: '#FF7900', flexShrink: 0 }} />}
+                      </Stack>
                       <Typography variant="caption" color="text.secondary">
                         {cat.subcategories?.length || 0} subcategories
                       </Typography>
@@ -543,68 +565,82 @@ export default function SellerPartnerForm({ embedded = false }: { embedded?: boo
               })}
             </Grid>
 
-            {selectedCategory && (
-              <Paper elevation={0} sx={{ p: 1.75, borderRadius: '8px', border: `1px solid ${hairline}`, bgcolor: isLight ? '#F8FAFC' : 'rgba(255,255,255,0.03)' }}>
-                <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1} sx={{ mb: 1.25 }}>
-                  <Typography variant="caption" fontWeight={800} color="text.secondary">
-                    SUBCATEGORIES IN {selectedCategory.name.toUpperCase()}
-                  </Typography>
-                  {selectedCategory.subcategories && selectedCategory.subcategories.length > 0 && (
-                    <Button
-                      type="button"
-                      size="small"
-                      variant={assignAllSubcategories ? 'contained' : 'outlined'}
-                      onClick={() => {
-                        clearFieldError('category');
-                        const all = selectedCategory.subcategories || [];
-                        if (assignAllSubcategories) {
-                          setAssignAllSubcategories(false);
-                          setSelectedSubcategories([]);
-                        } else {
-                          setAssignAllSubcategories(true);
-                          setSelectedSubcategories(all);
-                        }
-                      }}
-                      sx={{
-                        fontWeight: 700,
-                        fontSize: '0.72rem',
-                        textTransform: 'none',
-                        bgcolor: assignAllSubcategories ? '#FF7900' : undefined,
-                      }}
-                    >
-                      {assignAllSubcategories ? 'All Subcategories Selected' : 'Select All Subcategories'}
-                    </Button>
-                  )}
-                </Stack>
-                <Stack direction="row" flexWrap="wrap" gap={1}>
-                  {(selectedCategory.subcategories || []).map((sub) => {
-                    const subId = String(sub.id || sub._id);
-                    const selected =
-                      assignAllSubcategories ||
-                      selectedSubcategories.some((s) => String(s.id || s._id) === subId);
-                    return (
-                      <Chip
-                        key={subId}
-                        label={sub.name}
-                        clickable
+            {selectedCategories.length > 0 && (() => {
+              const allSubsAcrossSelected = selectedCategories.flatMap((c) => c.subcategories || []);
+              return (
+                <Paper elevation={0} sx={{ p: 1.75, borderRadius: '8px', border: `1px solid ${hairline}`, bgcolor: isLight ? '#F8FAFC' : 'rgba(255,255,255,0.03)' }}>
+                  <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1} sx={{ mb: 1.25 }}>
+                    <Typography variant="caption" fontWeight={800} color="text.secondary">
+                      SUBCATEGORIES IN SELECTED CATEGORIES ({selectedCategories.map((c) => c.name).join(', ').toUpperCase()})
+                    </Typography>
+                    {allSubsAcrossSelected.length > 0 && (
+                      <Button
+                        type="button"
+                        size="small"
+                        variant={assignAllSubcategories ? 'contained' : 'outlined'}
                         onClick={() => {
                           clearFieldError('category');
-                          const all = selectedCategory.subcategories || [];
-                          const next = selected
-                            ? selectedSubcategories.filter((s) => String(s.id || s._id) !== subId)
-                            : [...selectedSubcategories, sub];
-                          setSelectedSubcategories(next);
-                          setAssignAllSubcategories(all.length > 0 && next.length === all.length);
+                          if (assignAllSubcategories) {
+                            setAssignAllSubcategories(false);
+                            setSelectedSubcategories([]);
+                          } else {
+                            setAssignAllSubcategories(true);
+                            setSelectedSubcategories(allSubsAcrossSelected);
+                          }
                         }}
-                        color={selected ? 'primary' : 'default'}
-                        variant={selected ? 'filled' : 'outlined'}
-                        sx={{ fontWeight: 700 }}
-                      />
-                    );
-                  })}
-                </Stack>
-              </Paper>
-            )}
+                        sx={{
+                          fontWeight: 700,
+                          fontSize: '0.72rem',
+                          textTransform: 'none',
+                          bgcolor: assignAllSubcategories ? '#FF7900' : undefined,
+                        }}
+                      >
+                        {assignAllSubcategories ? 'All Subcategories Selected' : 'Select All Subcategories'}
+                      </Button>
+                    )}
+                  </Stack>
+                  <Stack spacing={1.5}>
+                    {selectedCategories.map((cat) => {
+                      const catId = String(cat.id || cat._id);
+                      const catSubs = cat.subcategories || [];
+                      return (
+                        <Box key={catId}>
+                          <Typography variant="caption" fontWeight={700} color="text.secondary" sx={{ display: 'block', mb: 0.75 }}>
+                            {cat.name}
+                          </Typography>
+                          <Stack direction="row" flexWrap="wrap" gap={1}>
+                            {catSubs.map((sub) => {
+                              const subId = String(sub.id || sub._id);
+                              const selected =
+                                assignAllSubcategories ||
+                                selectedSubcategories.some((s) => String(s.id || s._id) === subId);
+                              return (
+                                <Chip
+                                  key={subId}
+                                  label={sub.name}
+                                  clickable
+                                  onClick={() => {
+                                    clearFieldError('category');
+                                    const next = selected
+                                      ? selectedSubcategories.filter((s) => String(s.id || s._id) !== subId)
+                                      : [...selectedSubcategories, sub];
+                                    setSelectedSubcategories(next);
+                                    setAssignAllSubcategories(allSubsAcrossSelected.length > 0 && next.length === allSubsAcrossSelected.length);
+                                  }}
+                                  color={selected ? 'primary' : 'default'}
+                                  variant={selected ? 'filled' : 'outlined'}
+                                  sx={{ fontWeight: 700 }}
+                                />
+                              );
+                            })}
+                          </Stack>
+                        </Box>
+                      );
+                    })}
+                  </Stack>
+                </Paper>
+              );
+            })()}
             {fieldErrors.category && (
               <Typography variant="caption" color="error" sx={{ display: 'block', mt: 0.75, ml: 1.5 }}>
                 {fieldErrors.category}

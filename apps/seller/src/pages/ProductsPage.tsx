@@ -442,26 +442,33 @@ export default function ProductsPage() {
     loadProducts();
   }, [search, statusFilter]);
 
-  // Load subcategories under seller's category for multi-subcategory / all-subcategory sellers
+  // Load subcategories under seller's categories for multi-subcategory / all-subcategory sellers
   useEffect(() => {
-    if (!seller?.categoryId) return;
+    const sellerCatIds = Array.isArray(seller?.categoryIds) && seller.categoryIds.length > 0
+      ? seller.categoryIds.map(String)
+      : seller?.categoryId
+        ? [String(seller.categoryId)]
+        : [];
+    if (sellerCatIds.length === 0) return;
     api.get('/seller/categories/available').then((resp) => {
       if (resp.data?.success && Array.isArray(resp.data.data)) {
-        const matchedCat = resp.data.data.find((c: any) => String(c.id || c._id) === String(seller.categoryId));
-        if (matchedCat && Array.isArray(matchedCat.subcategories)) {
-          const subs = matchedCat.subcategories.map((sc: any) => ({
-            id: String(sc.id || sc._id),
-            name: String(sc.name),
-          }));
-          if (seller.assignAllSubcategories) {
-            setCategorySubcategories(subs);
-          } else if (Array.isArray(seller.subcategoryIds) && seller.subcategoryIds.length > 0) {
-            setCategorySubcategories(subs.filter((s: { id: string }) => seller.subcategoryIds!.includes(s.id)));
-          }
+        const matchedCats = resp.data.data.filter((c: any) => sellerCatIds.includes(String(c.id || c._id)));
+        const subs = matchedCats.flatMap((c: any) =>
+          Array.isArray(c.subcategories)
+            ? c.subcategories.map((sc: any) => ({
+                id: String(sc.id || sc._id),
+                name: String(sc.name),
+              }))
+            : [],
+        );
+        if (seller?.assignAllSubcategories) {
+          setCategorySubcategories(subs);
+        } else if (Array.isArray(seller?.subcategoryIds) && seller.subcategoryIds.length > 0) {
+          setCategorySubcategories(subs.filter((s: { id: string }) => seller.subcategoryIds!.includes(s.id)));
         }
       }
     }).catch(() => {});
-  }, [seller?.categoryId, seller?.assignAllSubcategories, seller?.subcategoryIds]);
+  }, [seller?.categoryId, seller?.categoryIds, seller?.assignAllSubcategories, seller?.subcategoryIds]);
 
   const regenerateUniqueSellerSku = async (brandHint = brand, nameHint = name) => {
     setIsGeneratingSku(true);

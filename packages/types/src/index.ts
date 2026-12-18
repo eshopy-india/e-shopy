@@ -27,6 +27,7 @@ export interface JwtPayload {
   taxiPartnerId?: string;
   sessionId?: string;
   categoryId?: string;
+  categoryIds?: string[];
   subcategoryId?: string;
   subcategoryIds?: string[];
   assignAllSubcategories?: boolean;
@@ -646,6 +647,9 @@ export interface SellerProfile {
   categoryId: string;
   categoryName: string;
   categorySlug?: string;
+  categoryIds?: string[];
+  categoryNames?: string[];
+  categorySlugs?: string[];
   subcategoryId?: string;
   subcategoryName?: string;
   subcategorySlug?: string;

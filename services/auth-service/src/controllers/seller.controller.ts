@@ -72,10 +72,10 @@ export async function getAvailableCategories(_req: Request, res: Response): Prom
       .sort({ order: 1, name: 1 })
       .toArray();
 
-    // Find all active sellers and map by subcategoryId/subcategoryIds & categoryId
+    // Find all active sellers and map by subcategoryId/subcategoryIds & categoryId/categoryIds
     const activeSellers = await Seller.find({ isActive: true, status: { $ne: 'suspended' } })
       .select(
-        'categoryId categoryName subcategoryId subcategoryName subcategoryIds assignAllSubcategories sellerId storeId name typeOfSeller typeOfStore maxStockLimit currentStockTotal',
+        'categoryId categoryName categoryIds subcategoryId subcategoryName subcategoryIds assignAllSubcategories sellerId storeId name typeOfSeller typeOfStore maxStockLimit currentStockTotal',
       )
       .lean();
 
@@ -95,10 +95,17 @@ export async function getAvailableCategories(_req: Request, res: Response): Prom
         currentStockTotal: s.currentStockTotal ?? 0,
         hasSpace: remainingSpace > 0,
       };
-      if (s.assignAllSubcategories && s.categoryId) {
-        const list = allSubcatSellersByCat.get(String(s.categoryId)) || [];
-        list.push(sInfo);
-        allSubcatSellersByCat.set(String(s.categoryId), list);
+      if (s.assignAllSubcategories) {
+        const catIds = Array.isArray((s as any).categoryIds) && (s as any).categoryIds.length > 0
+          ? (s as any).categoryIds.map((v: any) => String(v))
+          : s.categoryId
+            ? [String(s.categoryId)]
+            : [];
+        for (const cId of catIds) {
+          const list = allSubcatSellersByCat.get(cId) || [];
+          list.push(sInfo);
+          allSubcatSellersByCat.set(cId, list);
+        }
       }
       const subIds = Array.isArray((s as any).subcategoryIds) && (s as any).subcategoryIds.length > 0
         ? (s as any).subcategoryIds.map((v: any) => String(v))
@@ -203,6 +210,7 @@ async function resolveSellerCategoryAssignment(
     categoryId?: unknown;
     categoryName?: unknown;
     categorySlug?: unknown;
+    categoryIds?: unknown;
     subcategoryId?: unknown;
     subcategoryName?: unknown;
     subcategorySlug?: unknown;
@@ -215,6 +223,9 @@ async function resolveSellerCategoryAssignment(
   categoryId: string;
   categoryName: string;
   categorySlug: string;
+  categoryIds: string[];
+  categoryNames: string[];
+  categorySlugs: string[];
   subcategoryId?: string;
   subcategoryName: string;
   subcategorySlug: string;
@@ -223,9 +234,19 @@ async function resolveSellerCategoryAssignment(
   subcategorySlugs: string[];
   assignAllSubcategories: boolean;
 }> {
-  let finalCatId = String(input.categoryId || '').trim();
-  let finalCatName = String(input.categoryName || '').trim();
-  let finalCatSlug = String(input.categorySlug || '').trim();
+  const rawCatIdsInput: string[] = [];
+  if (Array.isArray(input.categoryIds)) {
+    for (const v of input.categoryIds) {
+      const s = String(v || '').trim();
+      if (s && !rawCatIdsInput.includes(s)) {
+        rawCatIdsInput.push(s);
+      }
+    }
+  }
+  const singleCat = String(input.categoryId || '').trim();
+  if (singleCat && !rawCatIdsInput.includes(singleCat)) {
+    rawCatIdsInput.push(singleCat);
+  }
 
   const rawAssignAll = Boolean(input.assignAllSubcategories) || String(input.subcategoryId || '').toUpperCase() === 'ALL';
   const rawSubIdsInput: string[] = [];
@@ -242,97 +263,50 @@ async function resolveSellerCategoryAssignment(
     rawSubIdsInput.push(singleSub);
   }
 
-  // Resolve root category first if categoryId is present or inferred from first subcategory
-  let rootCatDoc: any = null;
-  if (finalCatId && mongoose.Types.ObjectId.isValid(finalCatId)) {
-    const doc = await catalogDb.collection('categories').findOne({ _id: new mongoose.Types.ObjectId(finalCatId) });
-    if (doc) {
+  // Resolve all provided root categories
+  const rootCatMap = new Map<string, any>();
+  const addRootCat = (doc: any) => {
+    if (!doc) return;
+    const id = doc._id.toString();
+    if (!rootCatMap.has(id)) {
+      rootCatMap.set(id, doc);
+    }
+  };
+
+  if (rawCatIdsInput.length > 0) {
+    const catObjIds = rawCatIdsInput
+      .filter((id) => mongoose.Types.ObjectId.isValid(id))
+      .map((id) => new mongoose.Types.ObjectId(id));
+    const catDocs = await catalogDb
+      .collection('categories')
+      .find({
+        $or: [
+          ...(catObjIds.length > 0 ? [{ _id: { $in: catObjIds } }] : []),
+          { id: { $in: rawCatIdsInput } },
+          { slug: { $in: rawCatIdsInput } },
+        ],
+      })
+      .toArray();
+
+    const parentIdsToFetch: any[] = [];
+    for (const doc of catDocs) {
       if (doc.parent) {
-        rootCatDoc = await catalogDb.collection('categories').findOne({ _id: doc.parent });
+        parentIdsToFetch.push(doc.parent);
         if (!rawAssignAll && !rawSubIdsInput.includes(doc._id.toString())) {
           rawSubIdsInput.push(doc._id.toString());
         }
       } else {
-        rootCatDoc = doc;
+        addRootCat(doc);
       }
     }
-  } else if (finalCatId) {
-    const doc = await catalogDb.collection('categories').findOne({
-      $or: [{ id: finalCatId }, { slug: finalCatId }],
-    });
-    if (doc) {
-      rootCatDoc = doc.parent
-        ? await catalogDb.collection('categories').findOne({ _id: doc.parent })
-        : doc;
+
+    if (parentIdsToFetch.length > 0) {
+      const parentDocs = await catalogDb
+        .collection('categories')
+        .find({ _id: { $in: parentIdsToFetch } })
+        .toArray();
+      for (const p of parentDocs) addRootCat(p);
     }
-  }
-
-  if (!rootCatDoc && rawSubIdsInput.length > 0) {
-    const firstId = rawSubIdsInput[0];
-    const subDoc = await catalogDb.collection('categories').findOne({
-      $or: [
-        ...(mongoose.Types.ObjectId.isValid(firstId) ? [{ _id: new mongoose.Types.ObjectId(firstId) }] : []),
-        { id: firstId },
-        { slug: firstId },
-      ],
-    });
-    if (subDoc) {
-      if (subDoc.parent) {
-        rootCatDoc = await catalogDb.collection('categories').findOne({ _id: subDoc.parent });
-      } else {
-        rootCatDoc = subDoc;
-      }
-    }
-  }
-
-  if (rootCatDoc) {
-    finalCatId = rootCatDoc._id.toString();
-    finalCatName = rootCatDoc.name || finalCatName;
-    finalCatSlug = rootCatDoc.slug || finalCatSlug;
-  }
-
-  if (rawAssignAll) {
-    if (!rootCatDoc && !finalCatId) {
-      return {
-        errorCode: 'CATEGORY_REQUIRED',
-        errorMessage: 'A main category is required when assigning all subcategories.',
-        categoryId: '',
-        categoryName: '',
-        categorySlug: '',
-        subcategoryName: '',
-        subcategorySlug: '',
-        subcategoryIds: [],
-        subcategoryNames: [],
-        subcategorySlugs: [],
-        assignAllSubcategories: true,
-      };
-    }
-
-    const parentObjId = rootCatDoc?._id || (mongoose.Types.ObjectId.isValid(finalCatId) ? new mongoose.Types.ObjectId(finalCatId) : null);
-    const childSubcats = parentObjId
-      ? await catalogDb
-          .collection('categories')
-          .find({ parent: parentObjId, isActive: { $ne: false } })
-          .sort({ order: 1, name: 1 })
-          .toArray()
-      : [];
-
-    const subIds = childSubcats.map((sc: any) => sc._id.toString());
-    const subNames = childSubcats.map((sc: any) => String(sc.name));
-    const subSlugs = childSubcats.map((sc: any) => String(sc.slug));
-
-    return {
-      categoryId: finalCatId,
-      categoryName: finalCatName || 'General',
-      categorySlug: finalCatSlug || 'general',
-      subcategoryId: undefined,
-      subcategoryName: subNames.length > 0 ? `All Subcategories (${subNames.length})` : 'All Subcategories',
-      subcategorySlug: 'all',
-      subcategoryIds: subIds,
-      subcategoryNames: subNames,
-      subcategorySlugs: subSlugs,
-      assignAllSubcategories: true,
-    };
   }
 
   // Resolve explicit selected subcategories (1 or more)
@@ -352,11 +326,90 @@ async function resolveSellerCategoryAssignment(
       })
       .toArray();
 
+    const missingParentIds: any[] = [];
     for (const d of docs) {
       if (d.parent) {
         resolvedSubs.push(d);
+        if (!rootCatMap.has(d.parent.toString())) {
+          missingParentIds.push(d.parent);
+        }
+      } else {
+        addRootCat(d);
       }
     }
+
+    if (missingParentIds.length > 0) {
+      const parentDocs = await catalogDb
+        .collection('categories')
+        .find({ _id: { $in: missingParentIds } })
+        .toArray();
+      for (const p of parentDocs) addRootCat(p);
+    }
+  }
+
+  const rootCatDocs = Array.from(rootCatMap.values());
+  const catIds = rootCatDocs.map((c) => c._id.toString());
+  const catNames = rootCatDocs.map((c) => String(c.name || '').trim()).filter(Boolean);
+  const catSlugs = rootCatDocs.map((c) => String(c.slug || '').trim()).filter(Boolean);
+
+  const finalCatId = catIds[0] || singleCat;
+  const finalCatName = catNames.length > 0 ? catNames.join(', ') : String(input.categoryName || '').trim();
+  const finalCatSlug = catSlugs.length > 0 ? catSlugs.join(',') : String(input.categorySlug || '').trim();
+  const finalCatIds = catIds.length > 0 ? catIds : (finalCatId ? [finalCatId] : []);
+  const finalCatNames = catNames.length > 0 ? catNames : (finalCatName ? [finalCatName] : []);
+  const finalCatSlugs = catSlugs.length > 0 ? catSlugs : (finalCatSlug ? [finalCatSlug] : []);
+
+  if (rawAssignAll) {
+    if (rootCatDocs.length === 0 && !finalCatId) {
+      return {
+        errorCode: 'CATEGORY_REQUIRED',
+        errorMessage: 'At least one main category is required when assigning all subcategories.',
+        categoryId: '',
+        categoryName: '',
+        categorySlug: '',
+        categoryIds: [],
+        categoryNames: [],
+        categorySlugs: [],
+        subcategoryName: '',
+        subcategorySlug: '',
+        subcategoryIds: [],
+        subcategoryNames: [],
+        subcategorySlugs: [],
+        assignAllSubcategories: true,
+      };
+    }
+
+    const parentObjIds = rootCatDocs.length > 0
+      ? rootCatDocs.map((c) => c._id)
+      : (mongoose.Types.ObjectId.isValid(finalCatId) ? [new mongoose.Types.ObjectId(finalCatId)] : []);
+
+    const childSubcats = parentObjIds.length > 0
+      ? await catalogDb
+          .collection('categories')
+          .find({ parent: { $in: parentObjIds }, isActive: { $ne: false } })
+          .sort({ order: 1, name: 1 })
+          .toArray()
+      : [];
+
+    const subIds = childSubcats.map((sc: any) => sc._id.toString());
+    const subNames = childSubcats.map((sc: any) => String(sc.name));
+    const subSlugs = childSubcats.map((sc: any) => String(sc.slug));
+
+    return {
+      categoryId: finalCatId,
+      categoryName: finalCatName || 'General',
+      categorySlug: finalCatSlug || 'general',
+      categoryIds: finalCatIds,
+      categoryNames: finalCatNames.length > 0 ? finalCatNames : ['General'],
+      categorySlugs: finalCatSlugs.length > 0 ? finalCatSlugs : ['general'],
+      subcategoryId: undefined,
+      subcategoryName: subNames.length > 0 ? `All Subcategories (${subNames.length})` : 'All Subcategories',
+      subcategorySlug: 'all',
+      subcategoryIds: subIds,
+      subcategoryNames: subNames,
+      subcategorySlugs: subSlugs,
+      assignAllSubcategories: true,
+    };
   }
 
   if (resolvedSubs.length === 0) {
@@ -366,6 +419,9 @@ async function resolveSellerCategoryAssignment(
       categoryId: finalCatId,
       categoryName: finalCatName,
       categorySlug: finalCatSlug,
+      categoryIds: finalCatIds,
+      categoryNames: finalCatNames,
+      categorySlugs: finalCatSlugs,
       subcategoryName: '',
       subcategorySlug: '',
       subcategoryIds: [],
@@ -379,9 +435,9 @@ async function resolveSellerCategoryAssignment(
   const subNames = resolvedSubs.map((s) => String(s.name));
   const subSlugs = resolvedSubs.map((s) => String(s.slug));
 
-  // If the user explicitly selected every active subcategory in the root category, treat as all or keep list
-  const allChildrenCount = rootCatDoc?._id
-    ? await catalogDb.collection('categories').countDocuments({ parent: rootCatDoc._id, isActive: { $ne: false } })
+  const rootObjIds = rootCatDocs.map((c) => c._id);
+  const allChildrenCount = rootObjIds.length > 0
+    ? await catalogDb.collection('categories').countDocuments({ parent: { $in: rootObjIds }, isActive: { $ne: false } })
     : 0;
   const selectedAllExplicitly = allChildrenCount > 0 && subIds.length >= allChildrenCount;
 
@@ -389,6 +445,9 @@ async function resolveSellerCategoryAssignment(
     categoryId: finalCatId,
     categoryName: finalCatName || 'General',
     categorySlug: finalCatSlug || 'general',
+    categoryIds: finalCatIds,
+    categoryNames: finalCatNames.length > 0 ? finalCatNames : ['General'],
+    categorySlugs: finalCatSlugs.length > 0 ? finalCatSlugs : ['general'],
     subcategoryId: subIds.length === 1 ? subIds[0] : undefined,
     subcategoryName: selectedAllExplicitly
       ? `All Subcategories (${subNames.length})`
@@ -416,6 +475,7 @@ export async function registerSeller(req: Request, res: Response): Promise<void>
       categoryId,
       categoryName,
       categorySlug,
+      categoryIds,
       subcategoryId,
       subcategoryName,
       subcategorySlug,
@@ -439,8 +499,11 @@ export async function registerSeller(req: Request, res: Response): Promise<void>
       Boolean(assignAllSubcategories) ||
       Boolean(subcategoryId) ||
       (Array.isArray(subcategoryIds) && subcategoryIds.length > 0);
+    const hasCatSelection =
+      Boolean(categoryId) ||
+      (Array.isArray(categoryIds) && categoryIds.length > 0);
 
-    if (!cleanName || !cleanOwnerName || !cleanMobile || !password || (!hasSubcatSelection && !categoryId) || !cleanReferral) {
+    if (!cleanName || !cleanOwnerName || !cleanMobile || !password || (!hasSubcatSelection && !hasCatSelection) || !cleanReferral) {
       res.status(422).json({
         success: false,
         error: { code: 'VALIDATION_ERROR', message: 'Seller name, owner name, mobile, password, subcategory selection, and sponsor code are required.' },
@@ -480,6 +543,7 @@ export async function registerSeller(req: Request, res: Response): Promise<void>
       categoryId,
       categoryName,
       categorySlug,
+      categoryIds,
       subcategoryId,
       subcategoryName,
       subcategorySlug,
@@ -498,6 +562,9 @@ export async function registerSeller(req: Request, res: Response): Promise<void>
     const finalCatId = resolvedAssignment.categoryId;
     const finalCatName = resolvedAssignment.categoryName;
     const finalCatSlug = resolvedAssignment.categorySlug;
+    const finalCatIds = resolvedAssignment.categoryIds;
+    const finalCatNames = resolvedAssignment.categoryNames;
+    const finalCatSlugs = resolvedAssignment.categorySlugs;
     const finalSubcatId = resolvedAssignment.subcategoryId;
     const finalSubcatName = resolvedAssignment.subcategoryName;
     const finalSubcatSlug = resolvedAssignment.subcategorySlug;
@@ -564,6 +631,9 @@ export async function registerSeller(req: Request, res: Response): Promise<void>
       categoryId: finalCatId,
       categoryName: finalCatName || 'General',
       categorySlug: finalCatSlug || 'general',
+      categoryIds: finalCatIds,
+      categoryNames: finalCatNames,
+      categorySlugs: finalCatSlugs,
       subcategoryId: finalSubcatId,
       subcategoryName: finalSubcatName || finalCatName || 'General',
       subcategorySlug: finalSubcatSlug || finalCatSlug || 'general',
@@ -613,13 +683,22 @@ export async function registerSeller(req: Request, res: Response): Promise<void>
           { subcategoryId: { $in: targetSubcats }, sellerId: null, storeId: null },
         );
       }
-      if (seller.assignAllSubcategories && seller.categoryId && mongoose.Types.ObjectId.isValid(seller.categoryId)) {
-        const catObjId = new mongoose.Types.ObjectId(seller.categoryId);
-        pendingScopeOr.push(
-          { category: catObjId, unassignedStock: { $gt: 0 } },
-          { category: catObjId, assignmentStatus: { $in: ['unassigned', 'partially_assigned'] } },
-          { category: catObjId, sellerId: null, storeId: null },
-        );
+      if (seller.assignAllSubcategories) {
+        const targetCats = Array.isArray((seller as any).categoryIds) && (seller as any).categoryIds.length > 0
+          ? (seller as any).categoryIds
+          : seller.categoryId
+            ? [seller.categoryId]
+            : [];
+        const catObjIds = targetCats
+          .filter((id: any) => mongoose.Types.ObjectId.isValid(String(id)))
+          .map((id: any) => new mongoose.Types.ObjectId(String(id)));
+        if (catObjIds.length > 0) {
+          pendingScopeOr.push(
+            { category: { $in: catObjIds }, unassignedStock: { $gt: 0 } },
+            { category: { $in: catObjIds }, assignmentStatus: { $in: ['unassigned', 'partially_assigned'] } },
+            { category: { $in: catObjIds }, sellerId: null, storeId: null },
+          );
+        }
       }
       if (remainingCap > 0 && pendingScopeOr.length > 0) {
         const pendingProducts = await catalogDb
@@ -694,6 +773,7 @@ export async function registerSeller(req: Request, res: Response): Promise<void>
       sellerId: seller.sellerId,
       storeId: seller.sellerId,
       categoryId: seller.categoryId,
+      categoryIds: seller.categoryIds,
       subcategoryId: seller.subcategoryId,
       subcategoryIds: seller.subcategoryIds,
       assignAllSubcategories: seller.assignAllSubcategories,
@@ -806,6 +886,7 @@ export async function loginSeller(req: Request, res: Response): Promise<void> {
       sellerId: effectiveId,
       storeId: effectiveId,
       categoryId: seller.categoryId,
+      categoryIds: seller.categoryIds,
       subcategoryId: seller.subcategoryId,
       subcategoryIds: seller.subcategoryIds,
       assignAllSubcategories: seller.assignAllSubcategories,
@@ -879,6 +960,7 @@ export async function refreshSeller(req: Request, res: Response): Promise<void> 
       sellerId: effectiveId,
       storeId: effectiveId,
       categoryId: seller.categoryId,
+      categoryIds: seller.categoryIds,
       subcategoryId: seller.subcategoryId,
       subcategoryIds: seller.subcategoryIds,
       assignAllSubcategories: seller.assignAllSubcategories,
@@ -1011,7 +1093,12 @@ export async function adminListSellers(req: Request, res: Response): Promise<voi
         { 'address.city': regex },
       ];
     }
-    if (categoryId && categoryId !== 'all') filter.categoryId = categoryId;
+    if (categoryId && categoryId !== 'all') {
+      filter.$and = [
+        ...(filter.$and || []),
+        { $or: [{ categoryId }, { categoryIds: categoryId }] },
+      ];
+    }
     if (subcategoryId && subcategoryId !== 'all') {
       filter.$or = [
         ...(filter.$or || []),
@@ -1050,6 +1137,12 @@ export async function adminListSellers(req: Request, res: Response): Promise<voi
         typeOfSeller: resolvedType,
         typeOfStore: resolvedType,
         assignAllSubcategories: Boolean(s.assignAllSubcategories),
+        categoryIds: Array.isArray(s.categoryIds) && s.categoryIds.length > 0
+          ? s.categoryIds
+          : (s.categoryId ? [String(s.categoryId)] : []),
+        categoryNames: Array.isArray(s.categoryNames) && s.categoryNames.length > 0
+          ? s.categoryNames
+          : (s.categoryName ? [String(s.categoryName)] : []),
         subcategoryIds: Array.isArray(s.subcategoryIds) && s.subcategoryIds.length > 0
           ? s.subcategoryIds
           : (s.subcategoryId ? [String(s.subcategoryId)] : []),
@@ -1110,6 +1203,7 @@ export async function adminUpdateSeller(req: Request, res: Response): Promise<vo
       categoryId,
       categoryName,
       categorySlug,
+      categoryIds,
       subcategoryId,
       subcategoryName,
       subcategorySlug,
@@ -1150,6 +1244,7 @@ export async function adminUpdateSeller(req: Request, res: Response): Promise<vo
 
     if (
       categoryId !== undefined ||
+      categoryIds !== undefined ||
       subcategoryId !== undefined ||
       subcategoryIds !== undefined ||
       assignAllSubcategories !== undefined
@@ -1159,6 +1254,7 @@ export async function adminUpdateSeller(req: Request, res: Response): Promise<vo
         categoryId: categoryId ?? seller.categoryId,
         categoryName: categoryName ?? seller.categoryName,
         categorySlug: categorySlug ?? seller.categorySlug,
+        categoryIds: categoryIds ?? seller.categoryIds,
         subcategoryId,
         subcategoryName,
         subcategorySlug,
@@ -1177,6 +1273,9 @@ export async function adminUpdateSeller(req: Request, res: Response): Promise<vo
       seller.categoryId = resolved.categoryId;
       seller.categoryName = resolved.categoryName;
       seller.categorySlug = resolved.categorySlug;
+      seller.categoryIds = resolved.categoryIds;
+      seller.categoryNames = resolved.categoryNames;
+      seller.categorySlugs = resolved.categorySlugs;
       seller.subcategoryId = resolved.subcategoryId;
       seller.subcategoryName = resolved.subcategoryName;
       seller.subcategorySlug = resolved.subcategorySlug;
